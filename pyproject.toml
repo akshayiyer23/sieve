@@ -1,0 +1,48 @@
+[project]
+name = "sieve"
+version = "0.1.0"
+description = "Qualify-first enrichment: score every company against your ICP before you pay to enrich it."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.27",
+    "pydantic>=2.7",
+    "pyyaml>=6.0",
+    "typer>=0.12",
+    "rich>=13.7",
+    "duckdb>=1.1",
+    "selectolax>=0.3.21",
+    "anthropic>=2.17.0",
+    "python-dotenv>=1.0",
+]
+
+[project.optional-dependencies]
+sheets = ["gspread>=6.1"]
+
+[project.scripts]
+sieve = "sieve.cli:app"
+
+[dependency-groups]
+dev = ["pytest>=8.2", "ruff>=0.5"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sieve"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+# E501: the formatter wraps code at 100; long URLs/strings are left intact on purpose.
+# B008: Typer declares CLI options as function defaults; that is its documented style.
+ignore = ["E501", "B008"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

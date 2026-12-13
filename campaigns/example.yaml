@@ -1,0 +1,96 @@
+# Public example campaign. Copy this file and its rubric to start your own:
+#   campaigns/<name>.yaml + campaigns/<name>.rubric.md
+# Your own campaign files are gitignored. Only example.* is committed.
+# Values marked "# VERIFY" could not be confirmed from official docs on 2026-12-12.
+
+name: example
+client: Example Scheduling Co (fictional)
+offer: |
+  Online booking for independent dental practices: patients book, reschedule and get reminders
+  without calling the front desk.
+rubric: example.rubric.md
+
+target_count: 20
+score_threshold: 60
+
+bands:            # score >= great -> great; >= okay -> okay; else bad
+  great: 75
+  okay: 45
+
+source:
+  google_maps:
+    actor_id: compass/crawler-google-places
+    search_terms: ["dentist", "family dentistry"]
+    locations:
+      - Austin, TX, USA
+      - Round Rock, TX, USA
+    max_per_search: 20                        # maxCrawledPlacesPerSearch
+    max_reviews: 10                           # maxReviews
+    reviews_sort: newest                      # reviewsSort  # VERIFY enum value
+    language: en
+  jobs:
+    actor_id: misceres/indeed-scraper
+    queries: ["dental receptionist", "dental front desk"]
+    locations: ["Austin, TX"]
+    country: US
+    max_items: 40                             # total; sent as maxItemsPerSearch = 20
+    # output fields used: positionName, company, location, url, postedAt  # VERIFY
+
+scrape:
+  max_pages: 4
+  page_hints: [services, about, careers, contact, appointments]
+  timeout_s: 12
+
+filter:
+  min_reviews: 5
+  exclude_name_patterns: [supply, lab, school, university]
+  answering_vendors: [smith.ai, ruby, weave]
+  franchise_patterns: [aspen dental, western dental, heartland dental, smile brands]
+  allowed_states: [TX]
+
+points:
+  fit:
+    general_dentistry: 20
+    review_count_20_500: 10
+    rating_3_5_plus: 10
+  timing:
+    cap: 60
+    hiring_phone_staff: 30                    # data: Indeed match
+    phone_complaint_reviews: 20               # rubric question, verified quote
+    phone_only_booking: 15                    # rubric question, verified quote
+  disqualifiers:
+    - has_online_booking
+    - dso_or_chain
+    - outside_area
+    - review_count_over_2000
+
+models:
+  filter: claude-haiku-5-5
+  summary: claude-haiku-5-5
+  classify: claude-sonnet-5-5
+  personalize: claude-haiku-5-5
+
+limits:
+  max_llm_usd_per_run: 1.00
+  max_apify_usd_per_run: 2.00
+  max_apollo_credits_per_run: 25
+
+pilot:
+  location: Austin, TX, USA
+  search_term: dentist
+  max_places: 10
+  max_reviews: 10
+  job_query: dental receptionist
+  job_location: Austin, TX
+  max_jobs: 10
+  max_apollo_credits: 3
+  max_usd: 0.50
+
+enrich:
+  provider: apollo
+  titles: [owner, practice owner, dentist owner, practice manager, office manager]
+  per_company: 1
+
+output:
+  dir: out/example
+  google_sheet: ""                            # optional

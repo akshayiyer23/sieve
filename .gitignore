@@ -1,0 +1,28 @@
+# --- secrets ---
+.env
+.env.*
+!.env.example
+
+# --- private campaigns: only the generic example is public ---
+campaigns/*
+!campaigns/example.yaml
+!campaigns/example.rubric.md
+
+# --- local data (databases, caches, real companies and people) ---
+data/*
+!data/.gitkeep
+out/
+labels/*.csv
+!labels/example.csv
+
+# --- python ---
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+
+# --- os ---
+.DS_Store
