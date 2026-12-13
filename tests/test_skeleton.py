@@ -10,7 +10,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 
 MODULES = [
-    "cli", "config", "db", "spend", "source", "dedup", "scrape", "filter", "classify",
+    "cli", "config", "db", "spend", "apify", "source", "dedup", "scrape", "filter", "classify",
     "verify", "score", "cut", "cache", "enrich", "personalize", "export", "report", "evaluate",
 ]
 
@@ -30,7 +30,7 @@ def test_example_config_has_every_section():
     config = yaml.safe_load((ROOT / "campaigns" / "example.yaml").read_text())
     assert config.keys() >= REQUIRED_KEYS
     assert (ROOT / "campaigns" / config["rubric"]).exists()
-    assert config["pilot"]["max_usd"] <= 0.50
+    assert config["pilot"]["max_usd"] <= 0.60
 
 
 def test_sample_output_is_fake_and_complete():

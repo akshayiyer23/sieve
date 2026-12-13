@@ -40,7 +40,7 @@ From the first campaign (HVAC owners, AI receptionist offer):
 | Fit (max 40) | Serves homeowners | +20 | rubric question |
 | | 20 to 500 reviews (proxy for ~5 to 50 employees) | +10 | data |
 | | Rating 3.5 or higher | +10 | data |
-| Timing (capped at 60) | Hiring phone staff (dispatcher, CSR, receptionist) | +30 | job posts |
+| Timing (capped at 60) | Hiring phone staff (dispatcher, CSR, receptionist) | +30 | job posts dated in the last 60 days |
 | | A review mentions missed calls or no callback | +20 | rubric question |
 | | Sells emergency service with no 24/7 line | +15 | regex |
 | | Booking is by phone only | +10 | rubric question |
@@ -60,5 +60,5 @@ computed in code too.
 
 Every paid API has a cap in the campaign YAML (Claude dollars, Apify dollars, Apollo credits).
 `--dry-run` lists every planned paid call with its estimated cost before anything runs.
-`--pilot` runs every stage on one town, one search term and about 10 places for about $0.50,
+`--pilot` runs every stage on one town, one search term and about 10 places, under a $0.60 cap,
 so a change can be tested end to end before a full run.

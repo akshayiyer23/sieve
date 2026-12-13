@@ -1,0 +1,24 @@
+{
+ "data": {
+  "pricingInfos": [
+   {
+    "pricingModel": "PAY_PER_EVENT",
+    "pricingPerEvent": {
+     "actorChargeEvents": {
+      "result": {
+       "eventTitle": "Job listing",
+       "eventTieredPricingUsd": {
+        "FREE": {
+         "tieredEventPriceUsd": 0.006
+        },
+        "BRONZE": {
+         "tieredEventPriceUsd": 0.005
+        }
+       }
+      }
+     }
+    }
+   }
+  ]
+ }
+}

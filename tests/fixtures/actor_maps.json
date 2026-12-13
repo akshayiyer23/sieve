@@ -1,0 +1,56 @@
+{
+ "data": {
+  "pricingInfos": [
+   {
+    "pricingModel": "PAY_PER_EVENT",
+    "pricingPerEvent": {
+     "actorChargeEvents": {
+      "place-scraped": {
+       "eventTitle": "Scraped place",
+       "eventTieredPricingUsd": {
+        "FREE": {
+         "tieredEventPriceUsd": 0.004
+        },
+        "BRONZE": {
+         "tieredEventPriceUsd": 0.003
+        }
+       }
+      },
+      "place-details-scraped": {
+       "eventTitle": "Add-on: Additional place details scraped",
+       "eventTieredPricingUsd": {
+        "FREE": {
+         "tieredEventPriceUsd": 0.002
+        },
+        "BRONZE": {
+         "tieredEventPriceUsd": 0.002
+        }
+       }
+      },
+      "review-scraped": {
+       "eventTitle": "Add-on: Review scraped",
+       "eventTieredPricingUsd": {
+        "FREE": {
+         "tieredEventPriceUsd": 0.0005
+        },
+        "BRONZE": {
+         "tieredEventPriceUsd": 0.0005
+        }
+       }
+      },
+      "apify-actor-start": {
+       "eventTitle": "Actor Start",
+       "eventPriceUsd": 5e-05
+      }
+     }
+    },
+    "minimalMaxTotalChargeUsd": 0.5
+   }
+  ],
+  "defaultRunOptions": {
+   "build": "latest",
+   "timeoutSecs": 604800,
+   "memoryMbytes": 4096
+  }
+ }
+}

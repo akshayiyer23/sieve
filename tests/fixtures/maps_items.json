@@ -1,0 +1,21 @@
+[
+  {"placeId": "FAKE_P1", "title": "Example Comfort Heating LLC", "website": "https://www.example-comfort.example/contact",
+   "phone": "(609) 555-0101", "address": "1 Fake St, Exampleton, NJ 08540", "city": "Exampleton", "state": "New Jersey",
+   "postalCode": "08540", "categoryName": "HVAC contractor", "totalScore": 4.6, "reviewsCount": 140, "permanentlyClosed": false,
+   "reviews": [
+     {"text": "Left two voicemails and never got a call back.", "stars": 2, "publishedAtDate": "2026-11-01T10:00:00.000Z"},
+     {"text": "Fixed our furnace the same day.", "stars": 5, "publishedAtDate": "2026-10-15T10:00:00.000Z"}
+   ]},
+  {"placeId": "FAKE_P2", "title": "Example Comfort Heating", "website": "http://example-comfort.example",
+   "phone": "609-555-0199", "city": "Exampleton", "state": "New Jersey", "categoryName": "HVAC contractor",
+   "totalScore": 4.1, "reviewsCount": 12, "reviews": []},
+  {"placeId": "FAKE_P3", "title": "Sample Air Services", "website": "https://www.facebook.com/sampleair",
+   "phone": "+1 609 555 0199", "city": "Sampleville", "state": "New Jersey", "categoryName": "HVAC contractor",
+   "totalScore": 3.9, "reviewsCount": 30, "reviews": [{"text": "Good work.", "stars": 4, "publishedAtDate": "2026-09-01T10:00:00.000Z"}]},
+  {"placeId": "FAKE_P4", "title": "Placeholder HVAC", "website": null, "phone": "609-555-0300",
+   "city": "Testburg", "state": "New Jersey", "categoryName": "HVAC contractor", "totalScore": 4.8, "reviewsCount": 25},
+  {"placeId": "FAKE_P5", "title": "Placeholder Heating & Air", "website": "placeholder-heating.example",
+   "phone": "609-555-0301", "city": "Testburg", "state": "New Jersey", "categoryName": "HVAC contractor",
+   "totalScore": 4.0, "reviewsCount": 8},
+  {"title": "No place id, skipped", "website": "https://skipped.example"}
+]

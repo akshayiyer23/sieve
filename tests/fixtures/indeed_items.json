@@ -1,0 +1,8 @@
+[
+  {"id": "fakejob1", "positionName": "HVAC Dispatcher", "company": "Example Comfort Heating, LLC", "location": "Exampleton, NJ",
+   "url": "https://www.indeed.com/viewjob?jk=fakejob1", "postedAt": null, "postingDateParsed": "2026-12-10T12:00:00.000Z"},
+  {"id": "fakejob2", "positionName": "Customer Service Representative", "company": "Placeholder HVAC, Inc.", "location": "Testburg, NJ",
+   "url": "https://www.indeed.com/viewjob?jk=fakejob2", "postedAt": null, "postingDateParsed": "2026-12-12T12:00:00.000Z"},
+  {"id": "fakejob3", "positionName": "HVAC Receptionist", "company": "Placeholder Heating", "location": "Testburg, NJ",
+   "url": "https://www.indeed.com/viewjob?jk=fakejob3", "postedAt": null, "postingDateParsed": "2026-12-13T12:00:00.000Z"}
+]

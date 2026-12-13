@@ -1,0 +1,5 @@
+name,website,phone,city,state,rating,review_count
+Fake Heating One,https://www.fake-heating-one.example,609-555-0401,Exampleton,NJ,4.5,60
+Fake Heating One (second listing),fake-heating-one.example,,Exampleton,NJ,4.0,5
+Fake Cooling Two,,(609) 555-0402,Sampleville,NJ,,
+No Contact Info Row,,,Nowhere,NJ,,

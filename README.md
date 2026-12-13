@@ -129,8 +129,8 @@ flowchart LR
 uv sync
 cp .env.example .env              # ANTHROPIC_API_KEY, APIFY_TOKEN, APOLLO_API_KEY
 uv run pytest
-uv run sieve run example --pilot --dry-run    # lists every paid call and its cost, runs nothing
-uv run sieve run example --pilot              # 1 town, 1 search, ~10 places, ~$0.50
+uv run sieve source --campaign example --pilot --dry-run   # lists every paid call and its cost
+uv run sieve source --campaign example --pilot             # 1 town, 1 search, ~10 places; asks first
 ```
 
 Keys only ever come from `.env`.
@@ -212,7 +212,7 @@ cached by provider, endpoint and a hash of the normalized inputs.
 <details>
 <summary><b>Can I skip Apify?</b></summary>
 
-Yes. `sieve source <campaign> --from-csv companies.csv` loads your own list.
+Yes. `sieve source --campaign <name> --from-csv companies.csv` loads your own list.
 </details>
 
 ---

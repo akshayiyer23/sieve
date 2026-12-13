@@ -34,7 +34,8 @@ source:
     locations: ["Austin, TX"]
     country: US
     max_items: 40                             # total; sent as maxItemsPerSearch = 20
-    # output fields used: positionName, company, location, url, postedAt  # VERIFY
+    # output fields used: positionName, company, location, url, postingDateParsed, id
+    # (checked on a real run 2026-12-13; postedAt came back null)
 
 scrape:
   max_pages: 4
@@ -84,7 +85,7 @@ pilot:
   job_location: Austin, TX
   max_jobs: 10
   max_apollo_credits: 3
-  max_usd: 0.50
+  max_usd: 0.60  # the Google Maps actor won't start a run capped below $0.50
 
 enrich:
   provider: apollo

@@ -44,6 +44,10 @@ This is the same approach as tripwire: the model classifies text, plain code com
      to companies by exact normalized name only.
    - Don't filter at the source, because every filter there removes companies we would have
      qualified. `--from-csv` is the manual fallback.
+   - `sieve source` ends by running dedup (stage 2), so the run log records `raw_places` and
+     `companies_after_dedup` separately.
+   - Every paid command prints the dry run (planned calls + estimated cost) and asks for
+     confirmation unless `--yes` is passed. `--dry-run` stops after the plan.
 2. **Dedup.**
    - Normalize domains: strip `www`, and drop facebook / yelp / google / linkedin / angi and
      other directory links.
@@ -67,6 +71,9 @@ This is the same approach as tripwire: the model classifies text, plain code com
    - c. Code computes the score. The score is fit + timing (capped); any disqualifier makes it 0.
      Store the breakdown, e.g.
      `residential +20 | 140 reviews +10 | hiring dispatcher +30 | missed-call review +20 = 80`.
+   - **Hiring signal: only job posts dated within the last 60 days count**, even when Indeed
+     says a post isn't expired (`isExpired: false`). The date is `postingDateParsed`. A post with
+     no date doesn't count. The pilot found live posts from 9 and 21 months earlier.
    - d. The band comes from YAML thresholds. Confidence comes from evidence completeness, in code.
 6. **Cut** (`sieve cut`). Keep the top `target_count` at or above `score_threshold`.
 7. **Enrich** (`sieve enrich`), only now.
@@ -95,7 +102,8 @@ per campaign in `data/`).
 
 Every command takes `--pilot`.
 - It runs the `pilot:` block of the campaign: 1 town, 1 search term, about 10 places, about 10
-  reviews each, 1 job query, at most a few Apollo credits, about $0.50 in total.
+  reviews each, 1 job query, at most a few Apollo credits, with a $0.60 Apify cap (the Google
+  Maps actor won't start a run capped below $0.50). The first real pilot spent $0.15.
 - Stage 1 must support it.
 - Every stage must run end to end on pilot data, with sample output shown, before any full
   run (about $8 of Apify for the first campaign).
@@ -144,15 +152,20 @@ Every command takes `--pilot`.
     `reviewsSort`, `language`.
   - Outputs: `title`, `website`, `phone`, `address`, `city`, `state`, `postalCode`,
     `categoryName`, `totalScore`, `reviewsCount`, `placeId`, `permanentlyClosed`, and
-    `reviews[].text / stars / publishedAtDate`.
-  - About $1.50 per 1k places and about $0.50 per 1k reviews.
+    `reviews[].text / stars / publishedAtDate`. Review text contains literal `<br>` tags
+    (converted to newlines when stored). `reviewsSort: newest` works (checked 2026-12-13).
+  - Prices at the FREE tier (read live from the actor, per account tier): $0.004 per place,
+    $0.002 per place for the details add-on (charged whenever reviews are scraped), $0.0005 per
+    review, $0.00005 per actor start. Cheaper tiers pay less.
+  - Won't start a run with `maxTotalChargeUsd` below $0.50 (`minimalMaxTotalChargeUsd`).
+  - Actor start is charged once per GB of memory; the default is 4096 MB, so 4 events.
 - **Apify Indeed:** `misceres/indeed-scraper`.
   - Inputs: `position`, `location`, `country`, `maxItemsPerSearch`.
-  - Outputs (`positionName`, `company`, `location`, `url`, `postedAt`) are **VERIFY**, from a
-    2023 sample.
-  - About $3 per 1k jobs.
-- **Apify API.** `run-sync-get-dataset-items` has a 300s limit, so long runs must start
-  asynchronously and poll. Pass `maxTotalChargeUsd` on every run.
+  - Outputs (checked on a real run 2026-12-13): `positionName`, `company`, `location`, `url`,
+    `id`, `postingDateParsed` (ISO date), `isExpired`, `description`. `postedAt` came back null.
+  - $0.006 per job at the FREE tier. No actor start event.
+- **Apify API.** `run-sync-get-dataset-items` has a 300s limit, so long runs start
+  asynchronously and poll (`src/sieve/apify.py`). Pass `maxTotalChargeUsd` on every run.
 - **Apollo** (header `x-api-key`):
   - `POST /api/v1/mixed_people/api_search`: 0 credits, no emails. Filters:
     `q_organization_domains_list[]`, `person_titles[]`, `person_seniorities[]`.
@@ -193,5 +206,6 @@ Every command takes `--pilot`.
 uv sync
 uv run pytest
 uv run sieve --help
-uv run sieve run example --pilot --dry-run
+uv run sieve source --campaign example --pilot --dry-run   # plan + cost, calls nothing
+uv run sieve source --campaign example --pilot             # asks before any paid call
 ```
