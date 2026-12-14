@@ -74,10 +74,33 @@ class Filter(_Strict):
     allowed_states: list[str] = Field(min_length=1)
 
 
+class Conflict(_Strict):
+    """Two rubric answers that can't both be yes. If they are, `zero` earns 0 and the row is
+    flagged for review with `reason`."""
+
+    if_yes: list[str] = Field(min_length=2)
+    zero: str
+    reason: str
+
+
 class Points(_Strict):
     fit: dict[str, int]
     timing: dict[str, int]
     disqualifiers: list[str] = []
+    # A signal named like a rubric question earns its points on "yes". `answers` maps a signal
+    # to a different answer instead, e.g. phone_only_booking: "true_online_booking = no".
+    answers: dict[str, str] = {}
+    labels: dict[str, str] = {}              # signal -> text in the score breakdown
+    conflicts: list[Conflict] = []
+
+    @field_validator("answers")
+    @classmethod
+    def _answer_form(cls, v: dict[str, str]) -> dict[str, str]:
+        for signal, rule in v.items():
+            parts = [p.strip() for p in rule.split("=")]
+            if len(parts) != 2 or parts[1] not in ("yes", "no", "no_evidence"):
+                raise ValueError(f"{signal}: write it as '<question> = yes|no|no_evidence', not {rule!r}")
+        return v
 
     @field_validator("timing")
     @classmethod

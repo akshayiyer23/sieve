@@ -91,8 +91,17 @@ This is the same approach as tripwire: the model classifies text, plain code com
 5. **Classify + score** (`sieve score`).
    - a. The strong model answers the rubric questions as `yes` / `no` / `no_evidence`, plus a
      quote and URL for every `yes` and a one-sentence summary. It uses **structured outputs**
-     (`client.messages.parse()` with a pydantic schema), because forced `tool_choice` returns a
-     400 on Claude Sonnet 5.5.
+     (a pydantic schema built from the rubric's `### question` headings), because forced
+     `tool_choice` returns a 400 on Claude Sonnet 5.5. The call is `messages.create()` with
+     `output_config.format` (`anthropic.transform_schema`), validated in code: `messages.parse()`
+     raises on a reply cut off at max_tokens, which would lose the token usage and the spend log.
+     Sonnet keeps adaptive thinking at effort `medium`; Haiku calls disable thinking.
+   - Evidence in the prompt: page text with URLs (`<page url>`), review texts (`<review url>`),
+     embed URLs found in HTML (quotable), plus context that is not quotable: the stage 3
+     summary, Google Maps opening hours, and job posts with dates. Regex matches are labeled
+     as pointers, not answers.
+   - A company with a `classifications` row is never sent again. Scores are recomputed from
+     stored answers on every run (free), so a points-table change needs no new calls.
    - The prompt includes the stage 3 regex matches (text + URL) as pointers. The phone and
      booking signals are rubric questions, not regex:
      - `phone_answered_24_7`: a person or service answers calls 24/7, not just "24/7 emergency
@@ -106,15 +115,25 @@ This is the same approach as tripwire: the model classifies text, plain code com
        code gives 0 for `after_hours_gap` and sets `needs_review = true` with the reason
        "contradiction: 24/7 answered vs after-hours gap". The report counts `needs_review` rows.
    - b. **The quote check.** Code checks every quote against that company's scraped text and
-     review texts. A `yes` whose quote isn't found becomes `no_evidence`. Count dropped quotes
-     per company and in total.
+     review texts (and embed URLs), after normalizing whitespace, curly vs straight quotes and
+     case. A `yes` whose quote isn't found, has no quote, or is under 2 words becomes
+     `no_evidence`. A quote found at another URL keeps its yes, with the URL corrected. Count
+     dropped quotes per company and in total.
    - c. Code computes the score. The score is fit + timing (capped); any disqualifier makes it 0.
      Store the breakdown, e.g.
      `residential +20 | 140 reviews +10 | hiring dispatcher +30 | missed-call review +20 = 80`.
    - **Hiring signal: only job posts dated within the last 60 days count**, even when Indeed
      says a post isn't expired (`isExpired: false`). The date is `postingDateParsed`. A post with
      no date doesn't count. The pilot found live posts from 9 and 21 months earlier.
-   - d. The band comes from YAML thresholds. Confidence comes from evidence completeness, in code.
+   - Signals: data (`review_count_A_B`, `review_count_over_N`, `rating_X_Y_plus`,
+     `hiring_phone_staff`, `outside_area`, `supply_or_school`), a rubric question (earned on a
+     checked yes), or `points.answers` (e.g. `phone_only_booking: true_online_booking = no`).
+     `points.conflicts` holds the contradiction rule; `points.labels` the breakdown text. An
+     unknown signal is an error before any call.
+   - d. The band comes from YAML thresholds: great, okay, bad, or `disqualified` (any
+     disqualifier). Confidence, in code: the average of site (2+ pages = 1, 1 page or thin =
+     0.5), review texts (5+ = 1, 1-4 = 0.5) and the share of questions answered yes/no after the
+     quote check. 0.75+ high, 0.5+ medium, else low.
 6. **Cut** (`sieve cut`). Keep the top `target_count` at or above `score_threshold`.
 7. **Enrich** (`sieve enrich`), only now.
    - Apollo people search (0 credits) finds the owner / president / founder / GM at the kept
@@ -250,4 +269,5 @@ uv run sieve source --campaign example --pilot --dry-run   # plan + cost, calls 
 uv run sieve source --campaign example --pilot             # asks before any paid call
 uv run sieve scrape --campaign example --pilot             # read sites (free) + summaries
 uv run sieve filter --campaign example --pilot --show      # rules, then the model if needed
+uv run sieve score --campaign example --pilot --show       # classify, quote check, score
 ```

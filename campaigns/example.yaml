@@ -69,6 +69,16 @@ points:
     - dso_or_chain
     - outside_area
     - review_count_over_2000
+  conflicts:                                  # both yes -> `zero` earns 0 and the row needs review
+    - if_yes: [has_online_booking, phone_only_booking]
+      zero: phone_only_booking
+      reason: "contradiction: online booking vs phone-only booking"
+  labels:                                     # text in the score breakdown
+    general_dentistry: general dentistry
+    phone_complaint_reviews: phone complaint review
+    phone_only_booking: phone-only booking
+    has_online_booking: online booking
+    dso_or_chain: DSO or chain
 
 models:
   filter: claude-haiku-5-5

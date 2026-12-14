@@ -150,6 +150,39 @@ CREATE TABLE IF NOT EXISTS filter_decisions (
 -- Added after the first pilot filter run, so older files get the column too.
 ALTER TABLE filter_decisions ADD COLUMN IF NOT EXISTS rules_fired VARCHAR[];  -- every rejecting rule
 
+-- Stage 5a. The model's raw answers, one row per company. A re-run never classifies a company
+-- that already has a row; scores are recomputed from these rows for free.
+CREATE TABLE IF NOT EXISTS classifications (
+    company_id VARCHAR PRIMARY KEY,
+    model VARCHAR NOT NULL,
+    answers JSON NOT NULL,            -- {question: {answer, quote, url, reason}}, as the model gave them
+    summary VARCHAR,
+    usd DOUBLE,
+    input_tokens INTEGER,
+    output_tokens INTEGER,
+    run_id VARCHAR NOT NULL,
+    classified_at TIMESTAMP NOT NULL
+);
+
+-- Stage 5b-d. Checked answers, score, band and confidence, all computed in code.
+CREATE TABLE IF NOT EXISTS scores (
+    company_id VARCHAR PRIMARY KEY,
+    answers JSON NOT NULL,            -- [{question, answer, quote, url, reason, model_answer, dropped}]
+    dropped_quotes INTEGER NOT NULL,
+    score INTEGER NOT NULL,
+    fit INTEGER NOT NULL,
+    timing INTEGER NOT NULL,
+    band VARCHAR NOT NULL,            -- great | okay | bad | disqualified
+    score_breakdown VARCHAR NOT NULL,
+    signals VARCHAR[],
+    disqualifiers VARCHAR[],
+    confidence VARCHAR NOT NULL,      -- high | medium | low
+    confidence_detail VARCHAR,
+    needs_review BOOLEAN NOT NULL,
+    review_reason VARCHAR,
+    scored_at TIMESTAMP NOT NULL
+);
+
 -- Derived by dedup from places_raw + jobs. Rebuilt on every source run.
 CREATE TABLE IF NOT EXISTS companies (
     company_id VARCHAR PRIMARY KEY,

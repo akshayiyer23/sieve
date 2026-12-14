@@ -254,3 +254,72 @@ Also decided for stage 5, recorded in CLAUDE.md: if the model answers yes to bot
   supplier". `sieve filter` now prints every rejected category with its count, including how
   many companies were rejected for the category alone, so missing categories show up after the
   full run.
+
+## 2026-12-14: stage 5 (classify + quote check + score) and the pilot
+
+Built `sieve score`:
+- Sonnet answers the rubric's 8 questions through structured outputs. The evidence is the
+  page text, review texts, regex matches (labeled as pointers), the stage 3 summary, Google
+  Maps opening hours and job posts with dates.
+- Code checks every quote, then computes score, band and confidence from the points table.
+
+Pilot: 2 companies passed stage 4, and both were classified.
+- **Cost: $0.0747 measured** (12,896 + 16,939 input tokens, 742 + 765 output tokens),
+  against an upper bound of $0.2999.
+- A re-run classified nothing and cost $0.
+- Total Claude spend on the pilot so far is $0.0766. Apify is $0.1517.
+
+| Company | Score | Band | Confidence | Needs review | Dropped quotes |
+|---|---|---|---|---|---|
+| Independent HVAC contractor, 30 reviews | 65 | okay | high (4 pages, 10 reviews, 7/8 answered) | no | 0 |
+| Family-run plumbing/heating/AC company, 176 reviews | 0 | disqualified | high (4 pages, 10 reviews, 8/8 answered) | no | 0 |
+
+Breakdowns:
+- `residential +20 | 30 reviews +10 | rating 4.4 +10 | after-hours gap +15 | no online booking +10 = 65`
+- `answering service -> 0 = 0`
+
+### 1. A review disqualified the company the regex example was about
+- **What:** This is the company from stage 3 that closes at 4:30pm but advertises 24/7
+  emergency service. The model answered `after_hours_gap: yes`, quoting "Plus, we offer 24
+  hour emergency service." It also found a review in which a customer says an answering
+  service took their after-hours call. Under the rubric that's `uses_answering_service: yes`,
+  so the company is disqualified. The quote check found the quote in the review text.
+- **Why it matters:** Regex alone would have scored this company as a strong after-hours
+  gap. The company already pays someone to answer after hours, so it's a weak lead for an
+  AI receptionist pitch.
+- **Open:** An answering service can still be a fit for replacement. For now, any mention
+  disqualifies. Changing that is a points-table edit (move `uses_answering_service` out of
+  `disqualifiers`), not a prompt change.
+
+### 2. Google Maps hours disagree with the website
+- **What:** The same company is listed on Google Maps as "Open 24 hours" every day. Its
+  website says 8:00am-4:30pm on weekdays.
+- **Fix:** Maps hours go in the prompt as context the model can't quote, so they can't
+  produce a "yes" on their own. The model answered `phone_answered_24_7: no` from the
+  website text. The other company has no office hours on its site and Maps also says "Open 24
+  hours", so it got `no_evidence`.
+
+### 3. `messages.parse()` can lose the spend record
+- **What:** `parse()` raises if the reply doesn't validate, for example when it's cut off at
+  max_tokens. The response is lost with the exception, including its token usage, so a paid
+  call couldn't be logged.
+- **Fix:** Calls use `messages.create()` with `output_config.format` (the same structured
+  outputs, with the schema from `anthropic.transform_schema`) and validate in code. An invalid
+  reply is logged with its cost and retried on the next run. Stage 4's Haiku call uses the
+  same path. It hasn't made a live call yet, because no pilot company needed the model.
+
+### 4. The 60-day rule removed the pilot's only hiring signal
+- The plumbing/heating/AC company's dispatcher post is dated 2026-02-28, 289 days before
+  scoring, so it earns no hiring points. Indeed marked it not expired. The rule worked as
+  intended. This company was disqualified anyway.
+
+### 5. Choices made in code
+- Disqualified is its own band (`disqualified`), not `bad`, so the report can separate "not a
+  fit" from "weak fit".
+- A quote under 2 words is dropped, because a one-word quote would match almost any page.
+  Embed URLs are the exception.
+- A quote found on a different page than the one cited keeps its yes, with the URL corrected
+  to where the quote really is.
+- Points config gained `answers` (`phone_only_booking: true_online_booking = no`), `conflicts`
+  (the contradiction rule) and `labels` (breakdown text). An unknown signal is an error before
+  any call.

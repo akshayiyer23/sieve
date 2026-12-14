@@ -18,11 +18,13 @@ from dotenv import load_dotenv
 from rich.console import Console
 from rich.table import Table
 
+from sieve import classify as stage5
 from sieve import db
 from sieve import filter as stage4
 from sieve.apify import ApifyClient, ApifyError
 from sieve.config import ROOT, Campaign, ConfigError, load_campaign
 from sieve.llm import SUMMARY_MAX_TOKENS, AnthropicParser, AnthropicSummarizer, Budget, worst_case
+from sieve.score import check_signals
 from sieve.scrape import (
     SUMMARY_MAX_CHARS,
     Fetcher,
@@ -281,7 +283,8 @@ async def _filter(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool
     errors: list[str] = []
     try:
         if todo and key:
-            judge = AnthropicParser(model, key, stage4.Verdict, stage4.FILTER_MAX_TOKENS)
+            judge = AnthropicParser(model, key, stage4.Verdict, stage4.FILTER_MAX_TOKENS,
+                                    thinking={"type": "disabled"})
             decided, errors = await stage4.decide_with_model(con, run_id, todo, campaign, judge, budget)
         else:
             decided = [stage4.Decision(co.company_id, stage4.RETRY, "model", "model_unavailable",
@@ -345,10 +348,108 @@ def filter_(
         con.close()
 
 
+async def _score(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool, show: bool) -> None:
+    if not con.execute("SELECT count(*) FROM filter_decisions").fetchone()[0]:
+        console.print("[red]No filter decisions yet. Run `sieve filter` first.[/red]")
+        raise typer.Exit(code=1)
+    try:
+        questions = stage5.rubric_questions(campaign.rubric_text)
+        check_signals(campaign, questions)
+    except ValueError as e:
+        console.print(f"[red]{campaign.name}: {e}[/red]")
+        raise typer.Exit(code=2) from e
+    todo = stage5.pending_classifications(con)
+    model = campaign.models.classify
+    cap = campaign.limits.max_llm_usd_per_run
+    system = stage5.CLASSIFY_PREAMBLE + campaign.rubric_text
+    est = sum(worst_case(model, len(system) + len(stage5.classify_prompt(stage5.load_evidence(con, cid))),
+                         stage5.CLASSIFY_MAX_TOKENS) for cid in todo)
+    done_before = con.execute("SELECT count(*) FROM classifications").fetchone()[0]
+
+    table = Table(title="Planned calls")
+    table.add_column("Step")
+    table.add_column("Calls")
+    table.add_column("Est. $ (upper bound)", justify="right")
+    table.add_row("Classify", f"{len(todo)} x {model}, {len(questions)} questions each, up to "
+                  f"{stage5.CLASSIFY_MAX_TOKENS:,} tokens out", f"{est:.4f}")
+    table.add_row("Quote check + score", "every classified company, in code", "free")
+    console.print(table)
+    console.print(f"[bold]Estimated Claude total: at most ${est:.4f}[/bold] of a ${cap:.2f} cap.")
+    console.print(f"Skipping {done_before} company(ies) already classified.")
+    if est > cap:
+        console.print("[red]Refusing to run: the upper bound is over the LLM cap.[/red]")
+        raise typer.Exit(code=1)
+    if dry_run:
+        console.print("Dry run: nothing was called.")
+        return
+    key = os.environ.get("ANTHROPIC_API_KEY") or None
+    if todo and not key:
+        console.print("[yellow]ANTHROPIC_API_KEY is not set in .env: nothing classified; "
+                      "scoring what is already classified.[/yellow]")
+    if todo and key and not yes and not typer.confirm(
+        f"Make up to {len(todo)} Claude call(s), at most ${est:.4f}?"
+    ):
+        console.print("Stopped. Nothing was called.")
+        raise typer.Exit(code=1)
+
+    run_id = db.start_run(con, "score", campaign.name, pilot, est)
+    budget = Budget(cap)
+    judge = None
+    errors: list[str] = []
+    done = 0
+    try:
+        if todo and key:
+            judge = AnthropicParser(model, key, stage5.answer_schema(questions), stage5.CLASSIFY_MAX_TOKENS,
+                                    effort=stage5.CLASSIFY_EFFORT)
+            done, errors = await stage5.classify_pending(con, run_id, todo, campaign, judge, budget)
+        counts = {"classified": done, **stage5.score_all(con, campaign), "errors": len(errors)}
+        db.finish_run(con, run_id, "partial" if errors else "success", counts, budget.spent_usd,
+                      "\n".join(errors) or None)
+    except BaseException as e:
+        db.finish_run(con, run_id, "failed", {}, budget.spent_usd, repr(e))
+        raise
+    finally:
+        if judge:
+            await judge.aclose()
+
+    if show:
+        rows = con.execute("""
+            SELECT c.name, s.score, s.band, s.confidence, s.needs_review, s.dropped_quotes, s.score_breakdown
+            FROM scores s JOIN companies c USING (company_id) ORDER BY s.score DESC, c.name
+        """).fetchall()
+        detail = Table(title="Scores")
+        for col in ("Company", "Score", "Band", "Confidence", "Review", "Dropped", "Breakdown"):
+            detail.add_column(col)
+        for name, sc, band, conf, review, dropped, breakdown in rows:
+            detail.add_row(name, str(sc), band, conf, "yes" if review else "", str(dropped), breakdown)
+        console.print(detail)
+    result = Table(title="Score")
+    result.add_column("Step")
+    result.add_column("Count", justify="right")
+    for k in ("classified", "scored", "great", "okay", "bad", "disqualified", "needs_review",
+              "dropped_quotes", "errors"):
+        result.add_row(k.replace("_", " "), str(counts[k]))
+    console.print(result)
+    console.print(f"Claude spent: [bold]${budget.spent_usd:.4f}[/bold] (upper bound ${est:.4f})")
+    for err in errors:
+        console.print(f"[red]{err}[/red]")
+
+
 @app.command()
-def score(campaign: str = CAMPAIGN, pilot: bool = PILOT, dry_run: bool = DRY_RUN, yes: bool = YES) -> None:
+def score(
+    campaign: str = CAMPAIGN,
+    pilot: bool = PILOT,
+    dry_run: bool = DRY_RUN,
+    yes: bool = YES,
+    show: bool = typer.Option(False, "--show", help="Print every company's score and breakdown."),
+) -> None:
     """Stage 5: classify against the rubric, check every quote, compute the score in code."""
-    _not_built("score")
+    cfg = _load(campaign, pilot)
+    con = db.connect(db.db_path(cfg.name, pilot))
+    try:
+        asyncio.run(_score(cfg, con, pilot, dry_run, yes, show))
+    finally:
+        con.close()
 
 
 @app.command()

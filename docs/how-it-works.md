@@ -71,9 +71,18 @@ Every row stores its breakdown, for example:
 residential +20 | 140 reviews +10 | rating 4.6 +10 | hiring dispatcher +30 | missed-call review +20 = 90
 ```
 
-Bands come from score thresholds in the YAML (great, okay, bad). Confidence comes from evidence
-completeness: pages read, review texts available and how many questions had evidence. It is
-computed in code too.
+Bands come from score thresholds in the YAML (great, okay, bad). Any disqualifier gives the
+band `disqualified`, a first-class outcome rather than a low score. Confidence comes from
+evidence completeness, computed in code: the average of three parts, each 0 to 1. They are the
+website (2+ pages read = 1, one page or a thin site = 0.5), review texts (5+ = 1, 1 to 4 = 0.5),
+and the share of questions answered yes or no after the quote check. 0.75 or more is high,
+0.5 or more medium, otherwise low.
+
+The quote check is also why a review can outweigh a website. In the pilot, one company's site
+advertised 24-hour emergency service and listed weekday office hours, which looks like an
+after-hours gap. But a customer review said an answering service took their call and the
+owner called back soon after. The model answered `uses_answering_service: yes` with that quote, code found it
+in the review text, and the company was disqualified: it already has what the offer sells.
 
 ## Spend
 

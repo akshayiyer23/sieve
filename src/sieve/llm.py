@@ -119,35 +119,54 @@ class AnthropicSummarizer:
 class AnthropicParser:
     """One structured-output call: the reply must match `schema` (a pydantic model).
 
-    Uses `messages.parse()` rather than forced tool use. Tests pass a fake with the same
-    `__call__` instead.
+    Sends `output_config.format` with the schema (structured outputs, not forced tool use) and
+    validates the reply in code. `messages.parse()` raises on a reply it can't validate (for
+    example one cut off at max_tokens), which would lose the token usage, so the spend could
+    not be logged. Here a bad reply gives `parsed=None` and the usage is kept.
+    Tests pass a fake with the same `__call__` instead.
     """
 
-    def __init__(self, model: str, api_key: str, schema: type[BaseModel], max_tokens: int):
+    def __init__(self, model: str, api_key: str, schema: type[BaseModel], max_tokens: int,
+                 thinking: dict | None = None, effort: str | None = None):
         import anthropic
 
         self.model = model
         self.schema = schema
         self.max_tokens = max_tokens
+        self.thinking = thinking          # None leaves the model's default
+        self.output_config: dict = {
+            "format": {"type": "json_schema", "schema": anthropic.transform_schema(schema)},
+        }
+        if effort:
+            self.output_config["effort"] = effort
         self.client = anthropic.AsyncAnthropic(api_key=api_key)
 
     async def __call__(self, system: str, prompt: str) -> Completion:
-        response = await self.client.messages.parse(
+        import pydantic
+
+        extra = {"thinking": self.thinking} if self.thinking else {}
+        response = await self.client.messages.create(
             model=self.model,
             max_tokens=self.max_tokens,
             system=system,
-            thinking={"type": "disabled"},
             messages=[{"role": "user", "content": prompt}],
-            output_format=self.schema,
+            output_config=self.output_config,
+            **extra,
         )
-        ok = response.stop_reason not in ("refusal", "max_tokens")
+        text = "".join(b.text for b in response.content if b.type == "text")
+        parsed = None
+        if response.stop_reason not in ("refusal", "max_tokens"):
+            try:
+                parsed = self.schema.model_validate_json(text)
+            except pydantic.ValidationError:
+                parsed = None
         return Completion(
-            text=None,
+            text=text or None,
             model=self.model,
             input_tokens=response.usage.input_tokens,
             output_tokens=response.usage.output_tokens,
             stop_reason=response.stop_reason,
-            parsed=response.parsed_output if ok else None,
+            parsed=parsed,
         )
 
     async def aclose(self) -> None:
