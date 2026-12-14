@@ -85,6 +85,9 @@ This is the same approach as tripwire: the model classifies text, plain code com
      reason, spend logged, LLM cap checked before each call. A failed call is `retry`.
    - Stored in `filter_decisions`: decision (pass | rejected | retry), stage (rules | model),
      rule, reason. Rules are recomputed each run (free); model decisions are reused.
+   - `rules_fired` keeps every rejecting rule. After each run, `sieve filter` prints every
+     rejected Google Maps category with its count and how many were rejected for the category
+     alone, so real categories missing from the allowlist stand out. Check it after the full run.
 5. **Classify + score** (`sieve score`).
    - a. The strong model answers the rubric questions as `yes` / `no` / `no_evidence`, plus a
      quote and URL for every `yes` and a one-sentence summary. It uses **structured outputs**

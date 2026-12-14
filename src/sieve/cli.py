@@ -314,6 +314,15 @@ async def _filter(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool
     for k in ("companies", "decided_by_rules", "decided_by_model", "pass", "rejected", "retry"):
         result.add_row(k.replace("_", " "), str(counts[k]))
     console.print(result)
+    cats = stage4.rejected_categories(con)
+    if cats:
+        cat_table = Table(title="Rejected categories (check for real ones missing from the allowlist)")
+        cat_table.add_column("Google Maps category")
+        cat_table.add_column("Companies", justify="right")
+        cat_table.add_column("Rejected for category only", justify="right")
+        for name, n, only in cats:
+            cat_table.add_row(name, str(n), str(only))
+        console.print(cat_table)
     console.print(f"Claude spent: [bold]${budget.spent_usd:.4f}[/bold] (upper bound ${est:.4f})")
     for err in errors:
         console.print(f"[red]{err}[/red]")

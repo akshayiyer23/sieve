@@ -215,3 +215,14 @@ def test_counts_separate_rules_model_and_retry():
           Decision("c", "retry", "rules", "scrape_failed", "z")]
     c = counts(ds, 0.001)
     assert (c["decided_by_rules"], c["decided_by_model"], c["retry"], c["model_usd"]) == (1, 1, 1, 0.001)
+
+
+def test_rejected_categories_report(con):
+    from sieve.filter import rejected_categories
+
+    run_filter(con, FakeJudge())
+    rows = {cat: (n, only) for cat, n, only in rejected_categories(con)}
+    # oil.example: rejected for its category alone. plumb-none.example: Plumber with no mention.
+    assert rows == {"Heating oil supplier": (1, 1), "Plumber": (1, 1)}
+    fired = con.execute("SELECT rules_fired FROM filter_decisions WHERE company_id = 'phone:6095550101'").fetchone()[0]
+    assert fired == ["no_website"]

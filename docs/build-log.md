@@ -250,4 +250,7 @@ Also decided for stage 5, recorded in CLAUDE.md: if the model answers yes to bot
 - **What:** One rejected company (it also has no website) is listed as "Air conditioning
   repair service", which isn't on the allowlist. A real HVAC company with a website could
   carry that category.
-- **Open:** Whether to add it to the allowlist before the full run.
+- **Fix:** Added it to the allowlist, along with "Furnace repair service" and "Heat pump
+  supplier". `sieve filter` now prints every rejected category with its count, including how
+  many companies were rejected for the category alone, so missing categories show up after the
+  full run.

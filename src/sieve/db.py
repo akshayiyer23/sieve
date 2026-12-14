@@ -147,6 +147,8 @@ CREATE TABLE IF NOT EXISTS filter_decisions (
     run_id VARCHAR NOT NULL,
     decided_at TIMESTAMP NOT NULL
 );
+-- Added after the first pilot filter run, so older files get the column too.
+ALTER TABLE filter_decisions ADD COLUMN IF NOT EXISTS rules_fired VARCHAR[];  -- every rejecting rule
 
 -- Derived by dedup from places_raw + jobs. Rebuilt on every source run.
 CREATE TABLE IF NOT EXISTS companies (

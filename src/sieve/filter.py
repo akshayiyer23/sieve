@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from pydantic import BaseModel, Field
 
@@ -73,6 +73,7 @@ class Decision:
     reason: str
     model: str | None = None
     usd: float | None = None
+    rules_fired: list[str] = field(default_factory=list)   # every rejecting rule, in order
 
 
 def _first(name: str, patterns: list[str]) -> str | None:
@@ -128,7 +129,8 @@ def apply_rules(co: Company, filt: Filter) -> Decision:
     if co.domain and co.scrape_status == "blocked":
         rejects.append(("site_blocked", "the site blocks reading (robots.txt or 401/403)"))
     if rejects:
-        return Decision(co.company_id, REJECTED, "rules", rejects[0][0], "; ".join(r for _, r in rejects))
+        return Decision(co.company_id, REJECTED, "rules", rejects[0][0], "; ".join(r for _, r in rejects),
+                        rules_fired=[rule for rule, _ in rejects])
 
     if co.scrape_status == "failed":
         return Decision(co.company_id, RETRY, "rules", "scrape_failed",
@@ -262,9 +264,10 @@ def store(con, run_id: str, decisions: list[Decision]) -> None:
         con.execute("DELETE FROM filter_decisions")
         if decisions:
             con.executemany(
-                "INSERT INTO filter_decisions VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                [[d.company_id, d.decision, d.stage, d.rule, d.reason, d.model, d.usd, run_id, now]
-                 for d in decisions],
+                "INSERT INTO filter_decisions (company_id, decision, stage, rule, reason, model, usd, "
+                "run_id, decided_at, rules_fired) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [[d.company_id, d.decision, d.stage, d.rule, d.reason, d.model, d.usd, run_id, now,
+                  d.rules_fired] for d in decisions],
             )
         con.execute("COMMIT")
     except BaseException:
@@ -280,3 +283,16 @@ def counts(decisions: list[Decision], model_usd: float) -> dict:
         out[k] = sum(d.decision == k for d in decisions)
     out["model_usd"] = round(model_usd, 6)
     return out
+
+
+def rejected_categories(con) -> list[tuple[str, int, int]]:
+    """Every Google Maps category the category rule rejected: (category, companies, companies
+    rejected for the category alone). The last column is what adding it to the allowlist would
+    let through to stage 5, so real categories missing from the allowlist stand out."""
+    return con.execute("""
+        SELECT coalesce(c.category, '(none)') AS category, count(*) AS companies,
+               count(*) FILTER (WHERE f.rules_fired = ['category_not_allowed']) AS category_only
+        FROM filter_decisions f JOIN companies c USING (company_id)
+        WHERE list_contains(f.rules_fired, 'category_not_allowed')
+        GROUP BY 1 ORDER BY category_only DESC, companies DESC, category
+    """).fetchall()
