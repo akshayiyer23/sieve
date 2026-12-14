@@ -122,8 +122,9 @@ CREATE TABLE IF NOT EXISTS pages (
     PRIMARY KEY (company_id, url)
 );
 
--- Regex facts from stage 3, no model. Evidence for stage 5, never a final answer. matched_text is verbatim from pages.text when found_in is
--- 'text'; for 'html' it is the embed URL (a widget script or iframe), which has no visible text.
+-- Regex facts from stage 3, no model. Evidence for stage 5, never a final answer.
+-- matched_text is verbatim from pages.text when found_in is 'text'; for 'html' it is the embed
+-- URL (a widget script or iframe), which has no visible text.
 CREATE TABLE IF NOT EXISTS facts (
     company_id VARCHAR NOT NULL,
     fact VARCHAR NOT NULL,            -- has_24_7 | sells_emergency | answering_vendor | franchise_name | online_booking
@@ -131,6 +132,20 @@ CREATE TABLE IF NOT EXISTS facts (
     matched_text VARCHAR NOT NULL,
     url VARCHAR NOT NULL,
     found_in VARCHAR NOT NULL         -- text | html
+);
+
+-- Stage 4. One row per company, rewritten on every filter run. Rule decisions are free to
+-- recompute; a model decision (pass or rejected) is reused while the company still needs one.
+CREATE TABLE IF NOT EXISTS filter_decisions (
+    company_id VARCHAR PRIMARY KEY,
+    decision VARCHAR NOT NULL,        -- pass | rejected | retry
+    stage VARCHAR NOT NULL,           -- rules | model
+    rule VARCHAR,                     -- the first rule that decided it, e.g. franchise_in_name
+    reason VARCHAR NOT NULL,
+    model VARCHAR,
+    usd DOUBLE,
+    run_id VARCHAR NOT NULL,
+    decided_at TIMESTAMP NOT NULL
 );
 
 -- Derived by dedup from places_raw + jobs. Rebuilt on every source run.

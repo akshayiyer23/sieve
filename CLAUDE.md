@@ -69,11 +69,22 @@ This is the same approach as tripwire: the model classifies text, plain code com
      disabled. A Claude budget checks a worst-case cost before every call and logs the real
      cost from token usage after it.
    - Sites already read are skipped, so re-runs are free. Failed sites are retried.
-4. **Cheap filter** (`sieve filter`). Free rules run first, on data fields only: Google Maps
-   `categoryName` allowlist (plus `allow_if_mentions`), excluded name patterns, review count,
-   state. **The franchise rule matches brand names against the business name only**; a brand
-   found in site text is stage 5 evidence. A cheap model decides only what the rules can't.
-   The output is pass/fail plus a reason. Disqualified is a first-class outcome.
+4. **Cheap filter** (`sieve filter`, `--show` prints every decision).
+   - Free rules run first, on data fields only: no website, `min_reviews`, the Google Maps
+     `categoryName` allowlist, excluded name patterns (whole words), a franchise brand in the
+     name, and `allowed_states` (Maps sends "New Jersey"; code maps it to "NJ").
+   - `allow_if_mentions` (e.g. Plumber): kept by rule if the *name* mentions a term; sent to the
+     model if only the site text does (possibly a mixed business); rejected if neither does.
+   - **The franchise rule matches brand names against the business name only**; a brand found
+     in site text is stage 5 evidence.
+   - Every rule runs; the reason lists each one that fired, and `rule` is the first.
+   - Scrape `failed` or not yet scraped -> `retry`, never rejected. Scrape `blocked`
+     (robots.txt or 401/403) -> rejected, since it can't be read.
+   - Haiku decides only what the rules can't (no category, site-only mention, unknown state),
+     from the stage 3 summary + category, via structured output (`messages.parse`). One-sentence
+     reason, spend logged, LLM cap checked before each call. A failed call is `retry`.
+   - Stored in `filter_decisions`: decision (pass | rejected | retry), stage (rules | model),
+     rule, reason. Rules are recomputed each run (free); model decisions are reused.
 5. **Classify + score** (`sieve score`).
    - a. The strong model answers the rubric questions as `yes` / `no` / `no_evidence`, plus a
      quote and URL for every `yes` and a one-sentence summary. It uses **structured outputs**
@@ -88,6 +99,9 @@ This is the same approach as tripwire: the model classifies text, plain code com
      - `true_online_booking`: customers pick a time slot themselves online. A callback or
        contact form does not count. `phone_only_booking` (+10) is earned when the answer is
        `no` (`no_evidence` earns 0).
+     - **Contradiction rule:** if `phone_answered_24_7` = yes AND `after_hours_gap` = yes,
+       code gives 0 for `after_hours_gap` and sets `needs_review = true` with the reason
+       "contradiction: 24/7 answered vs after-hours gap". The report counts `needs_review` rows.
    - b. **The quote check.** Code checks every quote against that company's scraped text and
      review texts. A `yes` whose quote isn't found becomes `no_evidence`. Count dropped quotes
      per company and in total.
@@ -109,8 +123,8 @@ This is the same approach as tripwire: the model classifies text, plain code com
    - A cheap model writes one first line per company from its strongest verified signal (max
      20 words, no hype).
    - Outputs: an Instantly-ready CSV, an optional Google Sheet, and `report.md`. The report
-     covers the funnel, enrichments avoided, dropped quotes, total cost and cost per qualified
-     company.
+     covers the funnel (including stage 4 decided by rules vs model), enrichments avoided,
+     dropped quotes, `needs_review` rows, total cost and cost per qualified company.
 
 **`sieve eval --labels <csv>`** compares hand labels (great/okay/bad) to the computed bands.
 - It reports accuracy, a confusion matrix, and every miss with its breakdown.
@@ -231,4 +245,6 @@ uv run pytest
 uv run sieve --help
 uv run sieve source --campaign example --pilot --dry-run   # plan + cost, calls nothing
 uv run sieve source --campaign example --pilot             # asks before any paid call
+uv run sieve scrape --campaign example --pilot             # read sites (free) + summaries
+uv run sieve filter --campaign example --pilot --show      # rules, then the model if needed
 ```

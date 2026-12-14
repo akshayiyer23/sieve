@@ -131,6 +131,8 @@ cp .env.example .env              # ANTHROPIC_API_KEY, APIFY_TOKEN, APOLLO_API_K
 uv run pytest
 uv run sieve source --campaign example --pilot --dry-run   # lists every paid call and its cost
 uv run sieve source --campaign example --pilot             # 1 town, 1 search, ~10 places; asks first
+uv run sieve scrape --campaign example --pilot             # read each website, write summaries
+uv run sieve filter --campaign example --pilot --show      # free rules, then a cheap model
 ```
 
 Keys only ever come from `.env`.
@@ -155,7 +157,8 @@ Keys only ever come from `.env`.
 
 ## Known gaps
 
-- Stages 1-3 are built (source, dedup, scrape + summary). Stages 4-8 and eval are not yet.
+- Stages 1-4 are built (source, dedup, scrape + summary, cheap filter). Stages 5-8 and eval
+  are not yet.
 - Phone-only companies (no website) are dropped because we can't scrape or enrich them.
 - Websites that block non-browser clients, or that render their text with JavaScript, give
   thin evidence and low confidence. sieve doesn't run a browser.

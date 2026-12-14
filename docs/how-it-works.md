@@ -16,7 +16,7 @@ every quote, then computes the score from a points table in the campaign YAML.
 | 1 | Source broad | Apify | Every company in the target area from the Google Maps actor (name, website, phone, address, category, rating, review count, latest reviews). Open job posts from the Indeed actor, matched to companies by exact normalized name only. Nothing is filtered here. `--from-csv` is the manual fallback. |
 | 2 | Dedup | no | Domains normalized (no `www`, directory and social links dropped) and US phones reduced to 10 digits. Rows sharing a domain or phone merge. Exact matches only. |
 | 3 | Scrape + summarize | Claude (cheap) | Homepage plus up to 3 same-site pages, respecting robots.txt. Regex matches with no model (24/7, emergency service, answering-service vendor, franchise name, online booking), each stored with its text and URL as evidence for stage 5. A cheap model writes a short factual summary from the scraped text only. |
-| 4 | Cheap filter | Claude (cheap) | Free rules on data fields first: no website, too few reviews, Google Maps category, excluded names, a franchise brand in the business name, outside the area. A cheap model decides only what the rules can't. Disqualified is a real outcome with a reason, not a leftover bucket. |
+| 4 | Cheap filter | Claude (cheap) | Free rules on data fields first: no website, too few reviews, Google Maps category, excluded names, a franchise brand in the business name, outside the area. A site that couldn't be read is `retry`, not rejected. A cheap model decides only what the rules can't (no category, a plumber whose site but not name mentions heating, unknown state), from the stage 3 summary. Every decision is stored with its stage (rules or model) and reason. Rejected is a real outcome, not a leftover bucket. |
 | 5 | Classify + score | Claude (strong) | The model answers the rubric questions with quotes, using the regex matches as pointers. Code checks the quotes, computes the score, band and confidence. |
 | 6 | Cut | no | Keep the top `target_count` at or above `score_threshold`. |
 | 7 | Enrich | Apollo | Only now. Find the owner or GM at each kept domain and a verified email. Cached, capped, and logged with enrichments avoided. |
@@ -61,7 +61,9 @@ From the first campaign (HVAC owners, AI receptionist offer):
 
 The rubric also asks `phone_answered_24_7` (a person or service answers calls 24/7, not just
 "24/7 emergency service"). It earns no points itself; it's recorded with the office hours for
-the reviewer and the first line.
+the reviewer and the first line. If the model answers `yes` to both `phone_answered_24_7` and
+`after_hours_gap`, the answers contradict each other: code gives 0 for `after_hours_gap` and
+flags the row `needs_review`. The report counts those rows.
 
 Every row stores its breakdown, for example:
 

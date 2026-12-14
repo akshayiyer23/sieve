@@ -19,9 +19,10 @@ from rich.console import Console
 from rich.table import Table
 
 from sieve import db
+from sieve import filter as stage4
 from sieve.apify import ApifyClient, ApifyError
 from sieve.config import ROOT, Campaign, ConfigError, load_campaign
-from sieve.llm import SUMMARY_MAX_TOKENS, AnthropicSummarizer, Budget, worst_case
+from sieve.llm import SUMMARY_MAX_TOKENS, AnthropicParser, AnthropicSummarizer, Budget, worst_case
 from sieve.scrape import (
     SUMMARY_MAX_CHARS,
     Fetcher,
@@ -243,10 +244,96 @@ def scrape(campaign: str = CAMPAIGN, pilot: bool = PILOT, dry_run: bool = DRY_RU
         con.close()
 
 
+async def _filter(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool, show: bool) -> None:
+    if not con.execute("SELECT count(*) FROM companies").fetchone()[0]:
+        console.print("[red]No companies yet. Run `sieve source` first.[/red]")
+        raise typer.Exit(code=1)
+    ruled, todo, reused = stage4.plan(con, campaign)
+    model = campaign.models.filter
+    cap = campaign.limits.max_llm_usd_per_run
+    est = sum(worst_case(model, len(stage4.FILTER_SYSTEM) + len(stage4.filter_prompt(co, campaign, q)),
+                         stage4.FILTER_MAX_TOKENS) for co, q in todo)
+
+    table = Table(title="Planned calls")
+    table.add_column("Step")
+    table.add_column("Calls")
+    table.add_column("Est. $ (upper bound)", justify="right")
+    table.add_row("Free rules", f"{len(ruled) + len(todo) + len(reused)} companies", "free")
+    table.add_row("Model", f"{len(todo)} x {model} ({len(reused)} earlier decisions reused)", f"{est:.4f}")
+    console.print(table)
+    console.print(f"[bold]Estimated Claude total: at most ${est:.4f}[/bold] of a ${cap:.2f} cap.")
+    if est > cap:
+        console.print("[red]Refusing to run: the upper bound is over the LLM cap.[/red]")
+        raise typer.Exit(code=1)
+    if dry_run:
+        console.print("Dry run: nothing was called.")
+        return
+    key = os.environ.get("ANTHROPIC_API_KEY") or None
+    if todo and key and not yes and not typer.confirm(
+        f"Make up to {len(todo)} Claude call(s), at most ${est:.4f}?"
+    ):
+        console.print("Stopped. Nothing was called.")
+        raise typer.Exit(code=1)
+
+    run_id = db.start_run(con, "filter", campaign.name, pilot, est)
+    budget = Budget(cap)
+    judge = None
+    errors: list[str] = []
+    try:
+        if todo and key:
+            judge = AnthropicParser(model, key, stage4.Verdict, stage4.FILTER_MAX_TOKENS)
+            decided, errors = await stage4.decide_with_model(con, run_id, todo, campaign, judge, budget)
+        else:
+            decided = [stage4.Decision(co.company_id, stage4.RETRY, "model", "model_unavailable",
+                                       f"{q}; needs the model, and ANTHROPIC_API_KEY is not set")
+                       for co, q in todo]
+        decisions = ruled + reused + decided
+        stage4.store(con, run_id, decisions)
+        counts = stage4.counts(decisions, budget.spent_usd)
+        db.finish_run(con, run_id, "partial" if errors else "success", counts, budget.spent_usd,
+                      "\n".join(errors) or None)
+    except BaseException as e:
+        db.finish_run(con, run_id, "failed", {}, budget.spent_usd, repr(e))
+        raise
+    finally:
+        if judge:
+            await judge.aclose()
+
+    if show:
+        names = dict(con.execute("SELECT company_id, name FROM companies").fetchall())
+        detail = Table(title="Decisions")
+        for col in ("Company", "Decision", "Stage", "Reason"):
+            detail.add_column(col)
+        order = {stage4.PASS: 0, stage4.RETRY: 1, stage4.REJECTED: 2}
+        for d in sorted(decisions, key=lambda d: (order[d.decision], names[d.company_id])):
+            detail.add_row(names[d.company_id], d.decision, d.stage, d.reason)
+        console.print(detail)
+    result = Table(title="Filter")
+    result.add_column("Step")
+    result.add_column("Count", justify="right")
+    for k in ("companies", "decided_by_rules", "decided_by_model", "pass", "rejected", "retry"):
+        result.add_row(k.replace("_", " "), str(counts[k]))
+    console.print(result)
+    console.print(f"Claude spent: [bold]${budget.spent_usd:.4f}[/bold] (upper bound ${est:.4f})")
+    for err in errors:
+        console.print(f"[red]{err}[/red]")
+
+
 @app.command(name="filter")
-def filter_(campaign: str = CAMPAIGN, pilot: bool = PILOT, dry_run: bool = DRY_RUN, yes: bool = YES) -> None:
+def filter_(
+    campaign: str = CAMPAIGN,
+    pilot: bool = PILOT,
+    dry_run: bool = DRY_RUN,
+    yes: bool = YES,
+    show: bool = typer.Option(False, "--show", help="Print every company's decision and reason."),
+) -> None:
     """Stage 4: free rules first, then a cheap model for what the rules can't decide."""
-    _not_built("filter")
+    cfg = _load(campaign, pilot)
+    con = db.connect(db.db_path(cfg.name, pilot))
+    try:
+        asyncio.run(_filter(cfg, con, pilot, dry_run, yes, show))
+    finally:
+        con.close()
 
 
 @app.command()

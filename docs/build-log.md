@@ -196,3 +196,58 @@ Config changes made before this stage:
     found in site text are stage 5 evidence.
 - **Lesson:** Regex finds where to look. Reading the sentence around the match is the model's
   job, and the quote check keeps it honest.
+
+## 2026-12-14: stage 4 (cheap filter) and the pilot
+
+Built `sieve filter`. Free rules run first, on data fields only. Haiku is called only for
+what the rules can't settle, using the stage 3 summary and the category. Every decision is
+stored with its stage (rules or model), the first rule that fired, and a reason listing every
+rule that fired.
+
+Pilot results, all 10 companies decided by free rules, with **0 model calls and $0.00 spent**:
+- **2 pass.** Both are independent HVAC contractors, one with 30 reviews and one with 176.
+- **1 retry.** This is the plumbing-and-heating company whose site fails the TLS handshake.
+  It's a Plumber on Google Maps, and "Heating" in its name keeps it under the plumber rule.
+- **7 rejected:**
+  - 5 have no website.
+  - 1 is a regional heating-oil brand (franchise brand in the name; its category,
+    "Heating oil supplier", isn't on the allowlist either).
+  - 1 is a dryer-vent cleaner (category "Dryer vent cleaning service").
+
+Also decided for stage 5, recorded in CLAUDE.md: if the model answers yes to both
+`phone_answered_24_7` and `after_hours_gap`, code gives 0 for the gap and flags the row
+`needs_review`.
+
+### 1. Google Maps sends full state names
+- **What:** The config lists `allowed_states: [NJ, NY]`, but every pilot row has
+  `state: "New Jersey"`. A plain comparison would have rejected all 10 companies as outside
+  the area.
+- **Fix:** Full state names are mapped to their codes. An empty state can't be settled by a
+  rule, so it goes to the model.
+
+### 2. The dryer-vent cleaner was caught by its category, not its name
+- **What:** Its name contains "Dryer" but not "dryer vent", the excluded pattern, so the name
+  rule didn't fire. The category rule rejected it instead.
+- **Fix:** None needed: the category rule is the backstop for names that don't say what the
+  business does. This is why every rule runs and the reason lists each one that fired.
+
+### 3. When "mentions heating" isn't enough
+- **What:** The Plumber rule allows a plumber if the name or the site mentions HVAC or
+  heating. A site can mention heating once in a plumbing-only business.
+- **Fix:**
+  - A plumber whose *name* mentions a term passes by rule.
+  - One whose *site* mentions it, but not its name, goes to the model as a possible mixed
+    business.
+  - One where neither mentions it is rejected.
+  - None of the pilot companies needed the model.
+
+### 4. A site that blocks reading is rejected; a site that fails is retried
+- **What:** A failed scrape (timeout, TLS) may work next time. A site blocked by robots.txt
+  or 401/403 won't, and stage 5 can't score a company with no evidence.
+- **Fix:** `failed` or not yet scraped becomes `retry`. `blocked` is rejected, with that reason.
+
+### 5. A category the allowlist might be missing
+- **What:** One rejected company (it also has no website) is listed as "Air conditioning
+  repair service", which isn't on the allowlist. A real HVAC company with a website could
+  carry that category.
+- **Open:** Whether to add it to the allowlist before the full run.
