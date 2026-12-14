@@ -94,6 +94,45 @@ CREATE TABLE IF NOT EXISTS jobs (
     raw JSON
 );
 
+-- Stage 3. One row per company whose website was read. A re-run skips ok, thin and blocked
+-- rows (failed ones are retried) and only summarizes rows whose summary is still empty.
+CREATE TABLE IF NOT EXISTS scrapes (
+    company_id VARCHAR PRIMARY KEY,
+    website VARCHAR NOT NULL,
+    status VARCHAR NOT NULL,          -- ok | thin | blocked | failed
+    pages INTEGER NOT NULL,
+    chars INTEGER NOT NULL,
+    error VARCHAR,
+    scraped_at TIMESTAMP NOT NULL,
+    summary VARCHAR,
+    summary_model VARCHAR,
+    summary_usd DOUBLE,
+    summarized_at TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS pages (
+    company_id VARCHAR NOT NULL,
+    url VARCHAR NOT NULL,
+    kind VARCHAR NOT NULL,            -- home, or the page hint that picked it
+    status INTEGER,
+    title VARCHAR,
+    text VARCHAR,                     -- plain text, whitespace collapsed; quotes are checked here
+    error VARCHAR,
+    fetched_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (company_id, url)
+);
+
+-- Regex facts from stage 3, no model. Evidence for stage 5, never a final answer. matched_text is verbatim from pages.text when found_in is
+-- 'text'; for 'html' it is the embed URL (a widget script or iframe), which has no visible text.
+CREATE TABLE IF NOT EXISTS facts (
+    company_id VARCHAR NOT NULL,
+    fact VARCHAR NOT NULL,            -- has_24_7 | sells_emergency | answering_vendor | franchise_name | online_booking
+    value VARCHAR,                    -- the vendor, franchise or widget matched, when there is one
+    matched_text VARCHAR NOT NULL,
+    url VARCHAR NOT NULL,
+    found_in VARCHAR NOT NULL         -- text | html
+);
+
 -- Derived by dedup from places_raw + jobs. Rebuilt on every source run.
 CREATE TABLE IF NOT EXISTS companies (
     company_id VARCHAR PRIMARY KEY,

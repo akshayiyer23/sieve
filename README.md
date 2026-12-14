@@ -49,8 +49,8 @@ company, cuts the list, and only then pays for contacts at the companies that ma
 1. **Sources broadly.** Every company in the area from Google Maps, with ratings and recent
    reviews, plus open job posts that signal timing. Nothing is filtered at the source.
 2. **Dedups by exact domain and phone.** No fuzzy guessing.
-3. **Reads each website.** Up to 4 pages, with simple facts found by regex and a short factual
-   summary.
+3. **Reads each website.** Up to 4 pages, a short factual summary, and regex matches (24/7,
+   emergency, booking) kept as evidence for step 5, never as answers.
 4. **Filters cheaply.** Free rules first, a cheap model only for what the rules can't decide.
    Disqualified companies keep their reason.
 5. **Classifies and scores.** Claude answers fixed yes/no questions with quotes. Code checks
@@ -155,9 +155,11 @@ Keys only ever come from `.env`.
 
 ## Known gaps
 
-- Nothing is built yet beyond the skeleton. This list fills in as stages ship.
-- Websites that block non-browser clients will produce thin evidence and low confidence.
-- The Indeed actor's output fields are unconfirmed until the first pilot run.
+- Stages 1-3 are built (source, dedup, scrape + summary). Stages 4-8 and eval are not yet.
+- Phone-only companies (no website) are dropped because we can't scrape or enrich them.
+- Websites that block non-browser clients, or that render their text with JavaScript, give
+  thin evidence and low confidence. sieve doesn't run a browser.
+- sieve respects robots.txt, so a site that disallows crawling is never read.
 
 ## Self-serve vs done-with-you
 

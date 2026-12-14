@@ -124,3 +124,75 @@ domain, 10 job posts, 1 company tagged as hiring.
 - `sieve source` ends by running dedup, so the run log records raw and deduped counts
   separately.
 - Every paid command prints the dry run and asks for a yes unless `--yes` is passed.
+
+## 2026-12-13: stage 3 (scrape + summary) and the pilot
+
+Built `sieve scrape`. It reads the homepage plus up to 3 same-site pages picked by
+`page_hints`, respects robots.txt, extracts five regex facts with their matched text and URL,
+and has Haiku write a summary from the scraped text only. Everything is stored in DuckDB, and
+sites already read are skipped.
+
+Pilot results: 10 companies, 5 with a website. 4 sites were read (13 pages) and 1 failed. 4
+summaries cost **$0.0018** in total (1,292 to 5,046 input tokens and 146 to 189 output
+tokens each), against an upper-bound estimate of $0.0038. Reading websites is free.
+
+Config changes made before this stage:
+- The full run uses one search term instead of two. The new estimate is **$5.76** of the $8
+  cap (12 Maps runs at about $0.405 each plus 6 Indeed runs at $0.15). Not run yet.
+- A heating-oil brand was added to the franchise list.
+- A Google Maps `categoryName` allowlist was added, plus name excludes for duct, dryer vent
+  and chimney. Both run in the stage 4 rule filter, not at the source.
+
+### 1. selectolax 1.0 dropped the old parser
+- **What:** `from selectolax.parser import HTMLParser` raised ImportError. The Modest parser
+  is gone in 1.0.
+- **Fix:** Use `selectolax.lexbor.LexborHTMLParser`.
+
+### 2. Inline tags split "24/7"
+- **What:** Joining text nodes with a space turned `24<span>/7</span>` into "24 /7", so the
+  regex missed it.
+- **Fix:** Insert a space before block-level tags only, then join text with no separator.
+
+### 3. A bare domain gave a 404
+- **What:** httpx doesn't add a trailing "/" to `https://example.example`, and some servers
+  404 on the empty path.
+- **Fix:** Start URLs always end in "/" at the root.
+
+### 4. The "about" hint picked a blog post
+- **What:** Substring matching sent "about" to a heating-oil blog post with "about" in its
+  slug, instead of the About page.
+- **Fix:** A hint matches when a path segment or the link text starts with it. Among matches,
+  the shortest path wins.
+
+### 5. A careers link left the site
+- **What:** One company's careers page redirected to a third-party job board, and that
+  board's text was stored as the company's own.
+- **Fix:** Pages that redirect off-site are recorded with "redirected off-site to <host>" and
+  empty text.
+
+### 6. One site failed the TLS handshake
+- **What:** One pilot site failed every request. curl and openssl fail on it too, so the site
+  itself is broken, not sieve.
+- **Fix:** None needed. It's stored as `failed` and retried on the next run. A company we
+  can't read gets low confidence, not a guess.
+
+### 7. Regex can't tell a staffed phone from an emergency offer
+- **What:**
+  - One pilot company lists "Hours 8:00am-4:30pm Weekdays" in the same block as "24/7
+    Emergency Service Available". The `has_24_7` regex matched. A score built on that match
+    would have said the phone is answered 24/7, so `emergency_without_24_7` would not fire.
+    The page says the office closes at 4:30pm, which is the exact gap the offer targets.
+    Regex alone would have scored this company wrong.
+  - `online_booking` matched "schedule an appointment" on a callback form and a nav link.
+  - `franchise_name` matched "Service Experts" in a duct cleaner's tagline ("your ... service
+    experts"), not the brand.
+- **Fix:**
+  - Regex matches are stored as evidence with text and URL, and are never a final answer.
+  - Three rubric questions replace the regex signals: `phone_answered_24_7` (no points;
+    notes office hours), `after_hours_gap` (+15, replaces `emergency_without_24_7`) and
+    `true_online_booking` (a `no` earns `phone_only_booking` +10; a callback or contact form
+    doesn't count as booking). The stage 5 model gets the regex matches as pointers.
+  - The stage 4 franchise rule matches brand names against the business name only. Brands
+    found in site text are stage 5 evidence.
+- **Lesson:** Regex finds where to look. Reading the sentence around the match is the model's
+  job, and the quote check keeps it honest.

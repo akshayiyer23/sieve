@@ -12,6 +12,7 @@ import asyncio
 import os
 from pathlib import Path
 
+import httpx
 import typer
 from dotenv import load_dotenv
 from rich.console import Console
@@ -20,6 +21,16 @@ from rich.table import Table
 from sieve import db
 from sieve.apify import ApifyClient, ApifyError
 from sieve.config import ROOT, Campaign, ConfigError, load_campaign
+from sieve.llm import SUMMARY_MAX_TOKENS, AnthropicSummarizer, Budget, worst_case
+from sieve.scrape import (
+    SUMMARY_MAX_CHARS,
+    Fetcher,
+    no_website_count,
+    pending_scrapes,
+    pending_summaries,
+    scrape_pending,
+    summarize_pending,
+)
 from sieve.source import finish, load_csv, plan_searches, price_calls, run_searches
 from sieve.spend import CapExceeded, allocate, print_plan
 
@@ -144,10 +155,92 @@ def source(
         con.close()
 
 
+async def _scrape(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool) -> None:
+    if not con.execute("SELECT count(*) FROM companies").fetchone()[0]:
+        console.print("[red]No companies yet. Run `sieve source` first.[/red]")
+        raise typer.Exit(code=1)
+    to_fetch = pending_scrapes(con)
+    n_summaries = len(to_fetch) + len(pending_summaries(con))  # every site read may get one
+    model = campaign.models.summary
+    cap = campaign.limits.max_llm_usd_per_run
+    per_call = worst_case(model, SUMMARY_MAX_CHARS + 2_000, SUMMARY_MAX_TOKENS)
+    est = n_summaries * per_call
+    done_before = con.execute("SELECT count(*) FROM scrapes WHERE status <> 'failed'").fetchone()[0]
+
+    table = Table(title="Planned calls")
+    table.add_column("Step")
+    table.add_column("Calls")
+    table.add_column("Est. $ (upper bound)", justify="right")
+    table.add_row("Read websites", f"{len(to_fetch)} sites, homepage + up to "
+                  f"{campaign.scrape.max_pages - 1} pages each", "free")
+    table.add_row("Summaries", f"{n_summaries} x {model}, up to {SUMMARY_MAX_CHARS:,} chars in, "
+                  f"{SUMMARY_MAX_TOKENS} tokens out", f"{est:.4f}")
+    console.print(table)
+    console.print(f"[bold]Estimated Claude total: at most ${est:.4f}[/bold] of a ${cap:.2f} cap.")
+    console.print(f"Skipping {done_before} site(s) already read and {no_website_count(con)} "
+                  "company(ies) with no website.")
+    if est > cap:
+        console.print("[red]Refusing to run: the upper bound is over the LLM cap.[/red]")
+        raise typer.Exit(code=1)
+    if dry_run:
+        console.print("Dry run: nothing was called.")
+        return
+    if not to_fetch and not n_summaries:
+        console.print("Nothing to do.")
+        return
+    key = os.environ.get("ANTHROPIC_API_KEY") or None
+    if n_summaries and key and not yes and not typer.confirm(
+        f"Make up to {n_summaries} Claude call(s), at most ${est:.4f}?"
+    ):
+        console.print("Stopped. Nothing was called.")
+        raise typer.Exit(code=1)
+
+    run_id = db.start_run(con, "scrape", campaign.name, pilot, est)
+    budget = Budget(cap)
+    summarizer = None
+    try:
+        async with httpx.AsyncClient() as http:
+            counts = await scrape_pending(con, Fetcher(http, campaign.scrape.timeout_s),
+                                          campaign.scrape, campaign.filter)
+        errors: list[str] = []
+        done = 0
+        if key:
+            summarizer = AnthropicSummarizer(model, key)
+            done, errors = await summarize_pending(con, run_id, summarizer, model, budget,
+                                                   SUMMARY_MAX_TOKENS)
+        elif pending_summaries(con):
+            console.print("[yellow]ANTHROPIC_API_KEY is not set in .env: summaries skipped. "
+                          "Re-run to write them; sites already read are not fetched again.[/yellow]")
+        counts.update(summaries=done, errors=len(errors))
+        db.finish_run(con, run_id, "partial" if errors else "success", counts, budget.spent_usd,
+                      "\n".join(errors) or None)
+    except BaseException as e:
+        db.finish_run(con, run_id, "failed", {}, budget.spent_usd, repr(e))
+        raise
+    finally:
+        if summarizer:
+            await summarizer.aclose()
+
+    result = Table(title="Scrape")
+    result.add_column("Step")
+    result.add_column("Count", justify="right")
+    for k in ("ok", "thin", "blocked", "failed", "summaries", "errors"):
+        result.add_row(k, str(counts.get(k, 0)))
+    console.print(result)
+    console.print(f"Claude spent: [bold]${budget.spent_usd:.4f}[/bold] (upper bound ${est:.4f})")
+    for err in errors:
+        console.print(f"[red]{err}[/red]")
+
+
 @app.command()
 def scrape(campaign: str = CAMPAIGN, pilot: bool = PILOT, dry_run: bool = DRY_RUN, yes: bool = YES) -> None:
-    """Stage 3: read each website and write a factual summary."""
-    _not_built("scrape")
+    """Stage 3: read each website, extract regex facts, and write a factual summary."""
+    cfg = _load(campaign, pilot)
+    con = db.connect(db.db_path(cfg.name, pilot))
+    try:
+        asyncio.run(_scrape(cfg, con, pilot, dry_run, yes))
+    finally:
+        con.close()
 
 
 @app.command(name="filter")

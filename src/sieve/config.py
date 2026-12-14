@@ -53,12 +53,21 @@ class Source(_Strict):
 
 class Scrape(_Strict):
     max_pages: int = Field(gt=0)
-    page_hints: list[str]
+    page_hints: list[str]                    # in priority order
     timeout_s: float = Field(gt=0)
+    booking_widgets: list[str] = []          # host names whose embeds mean online booking
+
+
+class Categories(_Strict):
+    """Google Maps categoryName rules, applied by the stage 4 rule filter (never at the source)."""
+
+    allow: list[str] = []                            # kept as is
+    allow_if_mentions: dict[str, list[str]] = {}     # kept only if the name or site mentions a term
 
 
 class Filter(_Strict):
     min_reviews: int = Field(ge=0)
+    categories: Categories = Categories()
     exclude_name_patterns: list[str] = []
     answering_vendors: list[str] = []
     franchise_patterns: list[str] = []

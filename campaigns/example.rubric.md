@@ -10,7 +10,9 @@ this campaign: **would this practice owner take a meeting about online booking t
 The best fits are owner-run general practices where patients can only book by phone and say
 the phone is hard to get through.
 
-Facts such as review count, rating and open job posts come from data, not from you.
+Facts such as review count, rating and open job posts come from data, not from you. Regex
+matches from the website (booking widgets, chain names) are listed as pointers to where to
+look. They never decide an answer on their own.
 
 ## Questions
 
@@ -29,12 +31,15 @@ Does at least one review complain about reaching the office by phone?
 ### phone_only_booking
 Is calling the only way to book an appointment?
 - **Yes:** "call to schedule", with no booking tool on the pages provided.
-- **No:** a "book online" button or a scheduling widget.
-- A plain contact form is not online booking.
+- **No:** patients can pick a time slot themselves online.
+- A contact form or a "request an appointment" form the office follows up on is not online
+  booking.
 
 ### has_online_booking
-Does the site have an online booking tool?
-- **Yes:** "book online", "request appointment" with a date picker, a named scheduling widget.
+Can a patient pick a time slot themselves online?
+- **Yes:** an embedded scheduler (Zocdoc, NexHealth, LocalMed and similar), or "book online"
+  leading to a calendar of open times.
+- **Does not count:** a contact form or a request form the office calls back about.
 
 ### dso_or_chain
 Is the practice part of a dental service organization (DSO) or a chain?

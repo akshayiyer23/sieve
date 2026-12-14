@@ -20,7 +20,7 @@ bands:            # score >= great -> great; >= okay -> okay; else bad
 source:
   google_maps:
     actor_id: compass/crawler-google-places
-    search_terms: ["dentist", "family dentistry"]
+    search_terms: ["dentist"]
     locations:
       - Austin, TX, USA
       - Round Rock, TX, USA
@@ -41,12 +41,17 @@ scrape:
   max_pages: 4
   page_hints: [services, about, careers, contact, appointments]
   timeout_s: 12
+  booking_widgets: [zocdoc, nexhealth, localmed, calendly]
 
-filter:
+filter:                                       # stage 4 rules; nothing here is applied at the source
   min_reviews: 5
-  exclude_name_patterns: [supply, lab, school, university]
-  answering_vendors: [smith.ai, ruby, weave]
-  franchise_patterns: [aspen dental, western dental, heartland dental, smile brands]
+  categories:                                 # Google Maps categoryName, case-insensitive exact match
+    allow: [Dentist, Dental clinic, Family dentist]
+    allow_if_mentions:                        # kept only if the name or scraped site mentions a term
+      Cosmetic dentist: [general dentistry, family dentistry, cleanings]
+  exclude_name_patterns: [supply, lab, school, university, orthodontics, denture, implant center]
+  answering_vendors: [smith.ai, ruby, weave]  # site matches are stage 5 evidence only
+  franchise_patterns: [aspen dental, western dental, heartland dental, smile brands]  # stage 4: business name only
   allowed_states: [TX]
 
 points:
