@@ -38,21 +38,30 @@ def worst_case(model: str, prompt_chars: int, max_tokens: int) -> float:
 
 
 class Budget:
-    """Dollars spent on Claude in one run, never allowed past the cap."""
+    """Dollars spent on Claude in one run, never allowed past the cap.
+
+    `check` reserves a call's worst case before it starts and `add` swaps the reservation for
+    the real cost, so calls running at the same time can't overshoot the cap together.
+    """
 
     def __init__(self, cap_usd: float):
         self.cap_usd = cap_usd
         self.spent_usd = 0.0
+        self.reserved_usd = 0.0
 
     def check(self, worst_usd: float) -> None:
-        if self.spent_usd + worst_usd > self.cap_usd:
+        if self.spent_usd + self.reserved_usd + worst_usd > self.cap_usd:
             raise CapExceeded(
                 f"The next Claude call could cost up to ${worst_usd:.4f}; ${self.spent_usd:.4f} of "
-                f"the ${self.cap_usd:.2f} cap is spent. Stopping before the cap."
+                f"the ${self.cap_usd:.2f} cap is spent and ${self.reserved_usd:.4f} is held for calls "
+                "in flight. Stopping before the cap."
             )
+        self.reserved_usd += worst_usd
 
-    def add(self, usd: float) -> None:
+    def add(self, usd: float, reserved_usd: float = 0.0) -> None:
+        """Record a finished call's real cost and release what `check` held for it."""
         self.spent_usd += usd
+        self.reserved_usd = max(0.0, self.reserved_usd - reserved_usd)
 
 
 @dataclass

@@ -209,7 +209,7 @@ async def decide_with_model(con, run_id: str, items: list[tuple[Company, str]], 
             if stop.is_set():
                 return retry("stopped before the LLM cap")
             try:
-                budget.check(worst_case(model, len(FILTER_SYSTEM) + len(prompt), FILTER_MAX_TOKENS))
+                budget.check(worst := worst_case(model, len(FILTER_SYSTEM) + len(prompt), FILTER_MAX_TOKENS))
             except CapExceeded as e:
                 if not stop.is_set():
                     errors.append(str(e))
@@ -218,9 +218,10 @@ async def decide_with_model(con, run_id: str, items: list[tuple[Company, str]], 
             try:
                 out: Completion = await judge(FILTER_SYSTEM, prompt)
             except Exception as e:  # noqa: BLE001 - one failed call shouldn't stop the others
+                budget.add(0.0, worst)
                 errors.append(f"{co.company_id}: {type(e).__name__}: {e}"[:300])
                 return retry("the model call failed; run `sieve filter` again")
-        budget.add(out.usd)
+        budget.add(out.usd, worst)
         con.execute(
             "INSERT INTO spend VALUES (?, 'anthropic', ?, ?, NULL, ?, ?)",
             [run_id, f"filter|{co.company_id}", out.usd,

@@ -302,3 +302,16 @@ def test_off_site_redirect_is_not_read(con):
                       "AND company_id = 'example-comfort.example'").fetchone()
     assert row == ("https://www.example-comfort.example/careers", None,
                    "redirected off-site to jobs.board.example")
+
+
+def test_budget_reserves_calls_in_flight():
+    from sieve.spend import CapExceeded
+
+    budget = Budget(0.10)
+    budget.check(0.04)
+    budget.check(0.04)
+    with pytest.raises(CapExceeded):
+        budget.check(0.04)          # 0.08 held for two calls in flight
+    budget.add(0.01, 0.04)          # one finishes cheaper than its worst case
+    budget.check(0.04)
+    assert budget.spent_usd == pytest.approx(0.01) and budget.reserved_usd == pytest.approx(0.08)

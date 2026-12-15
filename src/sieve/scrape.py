@@ -428,7 +428,7 @@ async def summarize_pending(con, run_id: str, summarize, model: str, budget: Bud
                 return
             text = summary_input(con, company_id)
             try:
-                budget.check(worst_case(model, len(text) + 2_000, max_tokens))
+                budget.check(worst := worst_case(model, len(text) + 2_000, max_tokens))
             except CapExceeded as e:
                 if not stop.is_set():
                     errors.append(str(e))
@@ -437,9 +437,10 @@ async def summarize_pending(con, run_id: str, summarize, model: str, budget: Bud
             try:
                 out: Completion = await summarize(name, text)
             except Exception as e:  # noqa: BLE001 - one failed call shouldn't stop the others
+                budget.add(0.0, worst)
                 errors.append(f"{company_id}: {type(e).__name__}: {e}"[:300])
                 return
-        budget.add(out.usd)
+        budget.add(out.usd, worst)
         con.execute(
             "INSERT INTO spend VALUES (?, 'anthropic', ?, ?, NULL, ?, ?)",
             [run_id, f"summary|{company_id}", out.usd,

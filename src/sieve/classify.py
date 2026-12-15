@@ -28,7 +28,7 @@ from sieve.score import Facts, Job, check_signals, confidence, score
 from sieve.spend import CapExceeded
 from sieve.verify import Source, check_all
 
-CLASSIFY_MAX_TOKENS = 12_000         # thinking plus the answers; the budget reserves all of it
+CLASSIFY_MAX_TOKENS = 6_000          # thinking plus the answers; pilot replies were ~750 tokens
 CLASSIFY_EFFORT = "medium"
 PAGE_BUDGET = 8_000                  # page text per company in the prompt; quotes are checked on full text
 MATCH_CONTEXT = 300                  # characters kept on each side of a regex match
@@ -269,7 +269,7 @@ async def classify_pending(con, run_id: str, company_ids: list[str], campaign: C
             if stop.is_set():
                 return
             try:
-                budget.check(worst_case(model, len(system) + len(prompt), CLASSIFY_MAX_TOKENS))
+                budget.check(worst := worst_case(model, len(system) + len(prompt), CLASSIFY_MAX_TOKENS))
             except CapExceeded as e:
                 if not stop.is_set():
                     errors.append(str(e))
@@ -278,9 +278,10 @@ async def classify_pending(con, run_id: str, company_ids: list[str], campaign: C
             try:
                 out: Completion = await judge(system, prompt)
             except Exception as e:  # noqa: BLE001 - one failed call shouldn't stop the others
+                budget.add(0.0, worst)
                 errors.append(f"{company_id}: {type(e).__name__}: {e}"[:300])
                 return
-        budget.add(out.usd)
+        budget.add(out.usd, worst)
         con.execute(
             "INSERT INTO spend VALUES (?, 'anthropic', ?, ?, NULL, ?, ?)",
             [run_id, f"classify|{company_id}", out.usd,

@@ -78,6 +78,16 @@ def _print_counts(counts: dict, spent: float, est: float | None) -> None:
     console.print(f"Apify spent: [bold]${spent:.4f}[/bold]{est_text}")
 
 
+def _claude_left(con, campaign: Campaign) -> float:
+    """The Claude cap covers the whole campaign database, not one command: what scrape, filter
+    and score already spent is subtracted, so the stages together stay under it."""
+    spent = con.execute("SELECT coalesce(sum(usd), 0) FROM spend WHERE provider = 'anthropic'").fetchone()[0]
+    left = max(0.0, campaign.limits.max_llm_usd_per_run - spent)
+    console.print(f"Claude cap ${campaign.limits.max_llm_usd_per_run:.2f}: ${spent:.4f} already spent "
+                  f"in this campaign, ${left:.4f} left.")
+    return left
+
+
 def _spent(con, run_id: str) -> float:
     return con.execute("SELECT coalesce(sum(usd), 0) FROM spend WHERE run_id = ?", [run_id]).fetchone()[0]
 
@@ -165,7 +175,7 @@ async def _scrape(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool
     to_fetch = pending_scrapes(con)
     n_summaries = len(to_fetch) + len(pending_summaries(con))  # every site read may get one
     model = campaign.models.summary
-    cap = campaign.limits.max_llm_usd_per_run
+    cap = _claude_left(con, campaign)
     per_call = worst_case(model, SUMMARY_MAX_CHARS + 2_000, SUMMARY_MAX_TOKENS)
     est = n_summaries * per_call
     done_before = con.execute("SELECT count(*) FROM scrapes WHERE status <> 'failed'").fetchone()[0]
@@ -179,12 +189,13 @@ async def _scrape(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool
     table.add_row("Summaries", f"{n_summaries} x {model}, up to {SUMMARY_MAX_CHARS:,} chars in, "
                   f"{SUMMARY_MAX_TOKENS} tokens out", f"{est:.4f}")
     console.print(table)
-    console.print(f"[bold]Estimated Claude total: at most ${est:.4f}[/bold] of a ${cap:.2f} cap.")
+    console.print(f"[bold]Estimated Claude total: at most ${est:.4f}[/bold] of the ${cap:.2f} left under the Claude cap.")
     console.print(f"Skipping {done_before} site(s) already read and {no_website_count(con)} "
                   "company(ies) with no website.")
     if est > cap:
-        console.print("[red]Refusing to run: the upper bound is over the LLM cap.[/red]")
-        raise typer.Exit(code=1)
+        console.print("[yellow]The upper bound is over what's left of the Claude cap. Every call is "
+                      "checked before it starts, so the run stops before the cap; anything left "
+                      "is picked up by the next run.[/yellow]")
     if dry_run:
         console.print("Dry run: nothing was called.")
         return
@@ -252,7 +263,7 @@ async def _filter(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool
         raise typer.Exit(code=1)
     ruled, todo, reused = stage4.plan(con, campaign)
     model = campaign.models.filter
-    cap = campaign.limits.max_llm_usd_per_run
+    cap = _claude_left(con, campaign)
     est = sum(worst_case(model, len(stage4.FILTER_SYSTEM) + len(stage4.filter_prompt(co, campaign, q)),
                          stage4.FILTER_MAX_TOKENS) for co, q in todo)
 
@@ -263,10 +274,11 @@ async def _filter(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool
     table.add_row("Free rules", f"{len(ruled) + len(todo) + len(reused)} companies", "free")
     table.add_row("Model", f"{len(todo)} x {model} ({len(reused)} earlier decisions reused)", f"{est:.4f}")
     console.print(table)
-    console.print(f"[bold]Estimated Claude total: at most ${est:.4f}[/bold] of a ${cap:.2f} cap.")
+    console.print(f"[bold]Estimated Claude total: at most ${est:.4f}[/bold] of the ${cap:.2f} left under the Claude cap.")
     if est > cap:
-        console.print("[red]Refusing to run: the upper bound is over the LLM cap.[/red]")
-        raise typer.Exit(code=1)
+        console.print("[yellow]The upper bound is over what's left of the Claude cap. Every call is "
+                      "checked before it starts, so the run stops before the cap; anything left "
+                      "is picked up by the next run.[/yellow]")
     if dry_run:
         console.print("Dry run: nothing was called.")
         return
@@ -361,7 +373,7 @@ async def _score(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool,
     todo = stage5.pending_classifications(con, campaign.rubric_text)
     stale = stage5.stale_classifications(con, campaign.rubric_text)
     model = campaign.models.classify
-    cap = campaign.limits.max_llm_usd_per_run
+    cap = _claude_left(con, campaign)
     system = stage5.CLASSIFY_PREAMBLE + campaign.rubric_text
     est = sum(worst_case(model, len(system) + len(stage5.classify_prompt(stage5.load_evidence(con, cid),
                                                                      campaign.scrape.page_hints)),
@@ -376,12 +388,13 @@ async def _score(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool,
                   f"{stage5.CLASSIFY_MAX_TOKENS:,} tokens out", f"{est:.4f}")
     table.add_row("Quote check + score", "every classified company, in code", "free")
     console.print(table)
-    console.print(f"[bold]Estimated Claude total: at most ${est:.4f}[/bold] of a ${cap:.2f} cap.")
+    console.print(f"[bold]Estimated Claude total: at most ${est:.4f}[/bold] of the ${cap:.2f} left under the Claude cap.")
     console.print(f"Skipping {done_before - stale} company(ies) already classified."
                   + (f" {stale} classified under an older rubric will be classified again." if stale else ""))
     if est > cap:
-        console.print("[red]Refusing to run: the upper bound is over the LLM cap.[/red]")
-        raise typer.Exit(code=1)
+        console.print("[yellow]The upper bound is over what's left of the Claude cap. Every call is "
+                      "checked before it starts, so the run stops before the cap; anything left "
+                      "is picked up by the next run.[/yellow]")
     if dry_run:
         console.print("Dry run: nothing was called.")
         return

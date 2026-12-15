@@ -371,3 +371,20 @@ Breakdowns:
   - The flip comes from the rubric now asking about the answering service directly, not from
     lost evidence: the review is in both prompts.
   - No quotes were dropped.
+
+### 8. The Claude cap now covers the whole campaign, and calls in flight are reserved
+- **What:**
+  - `max_llm_usd_per_run` was applied per command, so scrape, filter and score could each
+    spend the full cap.
+  - The budget check didn't count calls still running, so concurrent calls could pass the
+    check together and overshoot.
+  - The full run's upper bound (every classify call at its worst case) was far above the cap
+    and would have been refused outright.
+- **Fix:**
+  - Each Claude stage gets the cap minus the Claude spend already logged in the campaign's
+    database.
+  - `Budget.check` reserves a call's worst case until `add` records its real cost.
+  - A plan whose upper bound is over the cap warns and stops at the cap instead of refusing.
+    Leftover companies are picked up by the next run.
+  - Classify `max_tokens` went from 12,000 to 6,000. Pilot replies were about 750 tokens.
+  - The first campaign's Claude cap is $5.50.
