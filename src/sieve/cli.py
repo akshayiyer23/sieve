@@ -23,6 +23,7 @@ from sieve import db
 from sieve import filter as stage4
 from sieve.apify import ApifyClient, ApifyError
 from sieve.config import ROOT, Campaign, ConfigError, load_campaign
+from sieve.evaluate import blind_sample, write_blind
 from sieve.llm import SUMMARY_MAX_TOKENS, AnthropicParser, AnthropicSummarizer, Budget, worst_case
 from sieve.score import check_signals
 from sieve.scrape import (
@@ -490,6 +491,28 @@ def export(campaign: str = CAMPAIGN, pilot: bool = PILOT, dry_run: bool = DRY_RU
 def run(campaign: str = CAMPAIGN, pilot: bool = PILOT, dry_run: bool = DRY_RUN, yes: bool = YES) -> None:
     """Run every stage in order, resuming where the last run stopped."""
     _not_built("run")
+
+
+@app.command()
+def labels(
+    campaign: str = CAMPAIGN,
+    pilot: bool = PILOT,
+    n: int = typer.Option(50, "--n", help="How many companies to put in the sheet."),
+) -> None:
+    """Write out/<campaign>/labels_blind.csv: scored companies to label by hand, no scores shown."""
+    cfg = _load(campaign, pilot)
+    con = db.connect(db.db_path(cfg.name, pilot))
+    try:
+        rows = blind_sample(con, n)
+    finally:
+        con.close()
+    if not rows:
+        console.print("[red]No scored companies yet. Run `sieve score` first.[/red]")
+        raise typer.Exit(code=1)
+    path = ROOT / cfg.output.dir / "labels_blind.csv"
+    write_blind(rows, path)
+    console.print(f"Wrote {len(rows)} companies to {path.relative_to(ROOT)}. Label each great / okay / bad "
+                  "from the rubric before looking at any scores.")
 
 
 @app.command(name="eval")

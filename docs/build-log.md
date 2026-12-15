@@ -444,3 +444,57 @@ Indeed searches. Every number below is from the run's own logs.
   booking.
 - **Open:** Fuzzy matching is ruled out by design. Better coverage would come from more job
   queries or matching on the company's domain where Indeed gives one.
+
+## 2026-12-14: scoring fixes from the top 30, and a stopped re-score
+
+Fixes from a hand review of the first top 30:
+- **Rubric (private):**
+  - `after_hours_gap` is yes only with evidence of limited coverage: listed hours ending
+    before about 6pm, or no weekend hours, while selling emergency service; or a review saying
+    the customer couldn't reach the company after hours. Advertising emergency service alone
+    is not a gap.
+  - "On call 24/7", "24/7 emergency response" and similar make `phone_answered_24_7` yes.
+  - `missed_call_reviews` counts only unanswered or unreturned calls and messages. Technician
+    no-shows, late arrivals and bad work don't count.
+- **Website vs listing check (stage 4):**
+  - A site that has neither the listing's phone nor its distinctive name words plus town, ZIP
+    or state goes to Haiku. Haiku sees the start of the site text.
+  - A clear mismatch is rejected as `website_mismatch`: "website doesn't match listing".
+  - Of 3 sites sent to Haiku, 2 were rejected. One is a Texas business on a New York listing.
+    The other is a site for another town and phone; that one is borderline.
+  - A model decision is now reused only when the question is the same (new `question`
+    column).
+- **The suspected wrong website wasn't wrong:** the site I'd flagged in the first top 30 has
+  a California town in its domain. But it gives the listing's phone and street address, so it
+  matches. Its score fell anyway, because "Emergency HVAC" with no listed hours is no longer
+  a gap.
+- **Allowlist:** added "Mechanical contractor" and "Sheet metal contractor". 2 more
+  companies pass the filter. Filter totals: 110 pass, 189 rejected, 5 retry.
+- **Cap:** the Claude cap went to $10.00.
+- **`sieve labels`:** writes 50 scored companies to `out/<campaign>/labels_blind.csv` with no
+  score, band or answers. They're picked at evenly spaced score ranks and shuffled.
+
+### The re-score stopped: the Anthropic account's own usage limit
+- **What:** The rubric change made all 110 classifications stale. 39 were re-classified for
+  $1.0326. Then every remaining call returned `400 You have reached your specified API usage
+  limits`. That's a limit set on the Anthropic account, separate from sieve's cap. The failed
+  calls cost nothing, and the 71 companies are still pending. Total Claude spend in this
+  campaign is now $3.9638.
+- **Handled as designed:**
+  - Each failed call released its budget reservation and left no classification row, so the
+    next `sieve score` picks up exactly those 71.
+  - Stale answers are not scored in the meantime, so the scores table holds only the 39
+    companies scored under the current rubric.
+- **What the 39 show (rubric before and after):**
+  - `after_hours_gap` went yes to no for 12 companies, and no or no_evidence to yes for 2.
+  - `phone_answered_24_7` became yes for 14.
+  - `missed_call_reviews` went yes to no for 1, the no-show review case.
+  - 13 of these 39 were in the old top 30. 5 of those 13 are still at 65 or higher, and 1
+    company that was below 65 now reaches it.
+- **The contradiction rule fired 3 times.** Each site claims "24/7 emergency response" or
+  "on call 24/7" and also lists hours ending at 4:30-5pm. The model answered yes to both
+  questions despite the rubric's "listed hours outweigh" line. Code gave the gap 0 and set
+  `needs_review`.
+- The blind label sheet was drawn from the last complete scoring (110 companies under the
+  previous rubric), minus the 2 companies now rejected as website mismatches. The sheet shows
+  no scores, so the scores only spread the picks across the range.

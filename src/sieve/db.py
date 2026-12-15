@@ -149,6 +149,7 @@ CREATE TABLE IF NOT EXISTS filter_decisions (
 );
 -- Added after the first pilot filter run, so older files get the column too.
 ALTER TABLE filter_decisions ADD COLUMN IF NOT EXISTS rules_fired VARCHAR[];  -- every rejecting rule
+ALTER TABLE filter_decisions ADD COLUMN IF NOT EXISTS question VARCHAR;       -- what the model was asked
 
 -- Stage 5a. The model's raw answers, one row per company. A re-run never classifies a company
 -- that already has a row for the current rubric; scores are recomputed from these rows for free.

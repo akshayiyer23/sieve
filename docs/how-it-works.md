@@ -16,7 +16,7 @@ every quote, then computes the score from a points table in the campaign YAML.
 | 1 | Source broad | Apify | Every company in the target area from the Google Maps actor (name, website, phone, address, category, rating, review count, latest reviews). Open job posts from the Indeed actor, matched to companies by exact normalized name only. Nothing is filtered here. `--from-csv` is the manual fallback. |
 | 2 | Dedup | no | Domains normalized (no `www`, directory and social links dropped) and US phones reduced to 10 digits. Rows sharing a domain or phone merge. Exact matches only. |
 | 3 | Scrape + summarize | Claude (cheap) | Homepage plus up to 3 same-site pages, respecting robots.txt. Regex matches with no model (24/7, emergency service, answering-service vendor, franchise name, online booking), each stored with its text and URL as evidence for stage 5. A cheap model writes a short factual summary from the scraped text only. |
-| 4 | Cheap filter | Claude (cheap) | Free rules on data fields first: no website, too few reviews, Google Maps category, excluded names, a franchise brand in the business name, outside the area. A site that couldn't be read is `retry`, not rejected. A cheap model decides only what the rules can't (no category, a plumber whose site but not name mentions heating, unknown state), from the stage 3 summary. Every decision is stored with its stage (rules or model) and reason. Rejected is a real outcome, not a leftover bucket. |
+| 4 | Cheap filter | Claude (cheap) | Free rules on data fields first: no website, too few reviews, Google Maps category, excluded names, a franchise brand in the business name, outside the area. A site that couldn't be read is `retry`, not rejected. A website that doesn't match its Google Maps listing (no shared phone, or no shared name and town) goes to the model, and a clear mismatch is rejected: "website doesn't match listing". A cheap model decides only what the rules can't (no category, a plumber whose site but not name mentions heating, unknown state), from the stage 3 summary. Every decision is stored with its stage (rules or model) and reason. Rejected is a real outcome, not a leftover bucket. |
 | 5 | Classify + score | Claude (strong) | The model answers the rubric questions with quotes, using the regex matches as pointers. Code checks the quotes, computes the score, band and confidence. |
 | 6 | Cut | no | Keep the top `target_count` at or above `score_threshold`. |
 | 7 | Enrich | Apollo | Only now. Find the owner or GM at each kept domain and a verified email. Cached, capped, and logged with enrichments avoided. |
@@ -55,7 +55,7 @@ From the first campaign (HVAC owners, AI receptionist offer):
 | | Rating 3.5 or higher | +10 | data |
 | Timing (capped at 60) | Hiring phone staff (dispatcher, CSR, receptionist) | +30 | job posts dated in the last 60 days |
 | | A review mentions missed calls or no callback | +20 | rubric question |
-| | After-hours gap: sells emergency or after-hours service, but calls may go unanswered after hours | +15 | rubric question (`after_hours_gap`) |
+| | After-hours gap: sells emergency service while listed hours end before ~6pm or skip weekends, or a review says they couldn't be reached after hours. Advertising emergency service alone doesn't count | +15 | rubric question (`after_hours_gap`) |
 | | Pays for a human answering service: already pays for call coverage, a replacement opportunity | +15 | rubric question (`uses_human_answering_service`) |
 | | No true online booking: customers can't pick a time slot themselves | +10 | rubric question (`true_online_booking` is `no`) |
 | Disqualifiers (score = 0) | AI receptionist already in place, franchise or chain, supply or school, outside the area, commercial only, more than 2,000 reviews | | rubric, data |
@@ -63,8 +63,8 @@ From the first campaign (HVAC owners, AI receptionist offer):
 An answering service where it's unclear whether people or AI answer counts as a human
 answering service: a timing signal, not a disqualifier.
 
-The rubric also asks `phone_answered_24_7` (a person or service answers calls 24/7, not just
-"24/7 emergency service"). It earns no points itself; it's recorded with the office hours for
+The rubric also asks `phone_answered_24_7` (reachable around the clock: "on call 24/7", "24/7
+emergency response"; listed office hours that end early outweigh a general 24/7 line). It earns no points itself; it's recorded with the office hours for
 the reviewer and the first line. If the model answers `yes` to both `phone_answered_24_7` and
 `after_hours_gap`, the answers contradict each other: code gives 0 for `after_hours_gap` and
 flags the row `needs_review`. The report counts those rows.

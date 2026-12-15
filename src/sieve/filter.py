@@ -15,12 +15,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel, Field
 
 from sieve import db
 from sieve.config import Campaign, Filter
+from sieve.dedup import normalize_name
 from sieve.llm import Budget, Completion, worst_case
 from sieve.scrape import word_pattern
 from sieve.spend import CapExceeded
@@ -61,7 +63,10 @@ class Company:
     state: str | None
     scrape_status: str | None        # ok | thin | blocked | failed, or None if never scraped
     summary: str | None
-    site_text: str                   # every page's text, for allow_if_mentions
+    site_text: str                   # every page's text, for allow_if_mentions and the listing check
+    phone: str | None = None
+    city: str | None = None
+    postal_code: str | None = None
 
 
 @dataclass
@@ -74,6 +79,7 @@ class Decision:
     model: str | None = None
     usd: float | None = None
     rules_fired: list[str] = field(default_factory=list)   # every rejecting rule, in order
+    question: str | None = None      # what the model was asked; a decision is reused only for the same one
 
 
 def _first(name: str, patterns: list[str]) -> str | None:
@@ -103,6 +109,44 @@ def _category(co: Company, filt: Filter) -> tuple[str, str] | None:
         return "model", (f"category '{co.category}': the site mentions '{found}' but the name doesn't, "
                          "so it may be a mixed business")
     return "reject", f"category '{co.category}' and neither the name nor the site mentions {', '.join(terms)}"
+
+
+# Words too common in trade names to show that a site belongs to one business.
+GENERIC_NAME_WORDS = {
+    "and", "the", "of", "inc", "llc", "corp", "co", "company", "ltd", "services", "service",
+    "heating", "cooling", "air", "conditioning", "hvac", "ac", "mechanical", "plumbing",
+    "contractor", "contractors", "group", "systems", "home", "comfort", "climate", "control",
+    "repair", "nj", "ny", "nyc",
+}
+
+
+def _norm(text: str) -> str:
+    return " " + (normalize_name(text) or "") + " "
+
+
+def listing_mismatch(co: Company) -> str | None:
+    """Why the website may not belong to this Google Maps listing, or None when it matches.
+
+    Matches if the listing's phone number is on the site, or if the site has the name's
+    distinctive words and the listing's town, ZIP code or state. Otherwise the model looks.
+    Only runs on sites that were read."""
+    if co.scrape_status not in ("ok", "thin") or not co.site_text.strip():
+        return None
+    phone = re.sub(r"\D", "", co.phone or "")[-10:]
+    if len(phone) == 10 and phone in re.sub(r"\D", "", co.site_text):
+        return None
+    site = _norm(co.site_text)
+    core = [w for w in (normalize_name(co.name) or "").split() if w not in GENERIC_NAME_WORDS]
+    name_found = all(f" {w} " in site for w in core)
+    code = state_code(co.state)
+    state_name = next((n for n, c in US_STATES.items() if c == code), None) if code else None
+    places = [p for p in (co.city, co.postal_code, state_name, code) if p]
+    place_found = any(_norm(p) in site for p in places)
+    if name_found and place_found:
+        return None
+    missing = (["the listing's phone"] + ([] if name_found else ["the business name"])
+               + ([] if place_found else ["its town, ZIP or state"]))
+    return "the website may not match the Google Maps listing: " + ", ".join(missing) + " not found on the site"
 
 
 def apply_rules(co: Company, filt: Filter) -> Decision:
@@ -144,6 +188,9 @@ def apply_rules(co: Company, filt: Filter) -> Decision:
         unsure.append(cat[1])
     if not code:
         unsure.append("state unknown")
+    mismatch = listing_mismatch(co)
+    if mismatch:
+        unsure.append(mismatch)
     if unsure:
         return Decision(co.company_id, "model", "model", None, "; ".join(unsure))
     return Decision(co.company_id, PASS, "rules", None, "passed every rule")
@@ -153,18 +200,26 @@ def load_companies(con) -> list[Company]:
     rows = con.execute("""
         SELECT c.company_id, c.name, c.domain, c.category, c.review_count, c.state,
                s.status, s.summary,
-               (SELECT string_agg(p.text, ' ') FROM pages p WHERE p.company_id = c.company_id)
+               (SELECT string_agg(p.text, ' ') FROM pages p WHERE p.company_id = c.company_id),
+               c.phone, c.city, c.postal_code
         FROM companies c LEFT JOIN scrapes s USING (company_id)
         ORDER BY c.name
     """).fetchall()
-    return [Company(*r[:8], site_text=r[8] or "") for r in rows]
+    return [Company(*r[:8], site_text=r[8] or "", phone=r[9], city=r[10], postal_code=r[11]) for r in rows]
 
 
 # --- the model step ---------------------------------------------------------------------------
 
 class Verdict(BaseModel):
     passes: bool
+    website_matches_listing: bool = Field(
+        description="False only if the website clearly belongs to a different business or location "
+                    "than the Google Maps listing (another town or state, another company). True otherwise.")
     reason: str = Field(description="One plain sentence explaining the decision.")
+
+
+MISMATCH_REASON = "website doesn't match listing"
+SITE_EXCERPT_CHARS = 2_000
 
 
 FILTER_SYSTEM = """You are a pre-screen for a sales list. Decide whether one business belongs on it, using only the facts given: its name, Google Maps category, a summary of its own website, and the open question the rules couldn't settle.
@@ -186,7 +241,9 @@ def filter_prompt(co: Company, campaign: Campaign, question: str) -> str:
         f"Business name: {co.name}\n"
         f"Google Maps category: {co.category or 'none'}\n"
         f"State on Google Maps: {co.state or 'none'}\n"
-        f"<website_summary>\n{co.summary or '(no summary)'}\n</website_summary>"
+        f"Town and phone on Google Maps: {co.city or 'none'}, {co.postal_code or ''}; {co.phone or 'none'}\n"
+        f"<website_summary>\n{co.summary or '(no summary)'}\n</website_summary>\n"
+        f"<website_text_start>\n{co.site_text[:SITE_EXCERPT_CHARS]}\n</website_text_start>"
     )
 
 
@@ -232,8 +289,11 @@ async def decide_with_model(con, run_id: str, items: list[tuple[Company, str]], 
         if not isinstance(out.parsed, Verdict):
             errors.append(f"{co.company_id}: no verdict (stop_reason {out.stop_reason})")
             return retry(f"the model gave no verdict (stop_reason {out.stop_reason})")
+        if "may not match the Google Maps listing" in question and not out.parsed.website_matches_listing:
+            return Decision(co.company_id, REJECTED, "model", "website_mismatch",
+                            f"{MISMATCH_REASON}: {out.parsed.reason}", out.model, out.usd, question=question)
         return Decision(co.company_id, PASS if out.parsed.passes else REJECTED, "model",
-                        "model", f"{question} -> {out.parsed.reason}", out.model, out.usd)
+                        "model", f"{question} -> {out.parsed.reason}", out.model, out.usd, question=question)
 
     decisions = await asyncio.gather(*(one(co, q) for co, q in items))
     return list(decisions), errors
@@ -242,8 +302,8 @@ async def decide_with_model(con, run_id: str, items: list[tuple[Company, str]], 
 def plan(con, campaign: Campaign) -> tuple[list[Decision], list[tuple[Company, str]], list[Decision]]:
     """(rule decisions, companies that need a new model call, model decisions reused)."""
     previous = {
-        r[0]: Decision(*r) for r in con.execute(
-            "SELECT company_id, decision, stage, rule, reason, model, usd FROM filter_decisions "
+        r[0]: Decision(*r[:7], question=r[7]) for r in con.execute(
+            "SELECT company_id, decision, stage, rule, reason, model, usd, question FROM filter_decisions "
             "WHERE stage = 'model' AND decision IN ('pass', 'rejected')").fetchall()
     }
     ruled, todo, reused = [], [], []
@@ -251,7 +311,7 @@ def plan(con, campaign: Campaign) -> tuple[list[Decision], list[tuple[Company, s
         d = apply_rules(co, campaign.filter)
         if d.decision != "model":
             ruled.append(d)
-        elif co.company_id in previous:
+        elif co.company_id in previous and previous[co.company_id].question == d.reason:
             reused.append(previous[co.company_id])
         else:
             todo.append((co, d.reason))
@@ -266,9 +326,9 @@ def store(con, run_id: str, decisions: list[Decision]) -> None:
         if decisions:
             con.executemany(
                 "INSERT INTO filter_decisions (company_id, decision, stage, rule, reason, model, usd, "
-                "run_id, decided_at, rules_fired) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                "run_id, decided_at, rules_fired, question) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [[d.company_id, d.decision, d.stage, d.rule, d.reason, d.model, d.usd, run_id, now,
-                  d.rules_fired] for d in decisions],
+                  d.rules_fired, d.question] for d in decisions],
             )
         con.execute("COMMIT")
     except BaseException:

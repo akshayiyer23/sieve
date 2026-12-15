@@ -78,6 +78,10 @@ This is the same approach as tripwire: the model classifies text, plain code com
    - **The franchise rule matches brand names against the business name only**; a brand found
      in site text is stage 5 evidence.
    - Every rule runs; the reason lists each one that fired, and `rule` is the first.
+   - **Website vs listing:** a read site matches its Google Maps listing if the listing's phone
+     is on it, or its distinctive name words plus the listing's town, ZIP or state are. If not,
+     Haiku looks (it sees the start of the site text). A clear mismatch (another business or
+     town) is rejected as `website_mismatch` with the reason "website doesn't match listing".
    - Scrape `failed` or not yet scraped -> `retry`, never rejected. Scrape `blocked`
      (robots.txt or 401/403) -> rejected, since it can't be read.
    - Haiku decides only what the rules can't (no category, site-only mention, unknown state),
@@ -106,10 +110,16 @@ This is the same approach as tripwire: the model classifies text, plain code com
      stored answers on every run (free), so a points-table change needs no new calls.
    - The prompt includes the stage 3 regex matches (text + URL) as pointers. The phone and
      booking signals are rubric questions, not regex:
-     - `phone_answered_24_7`: a person or service answers calls 24/7, not just "24/7 emergency
-       service". The reason notes office hours if listed. Earns no points on its own.
-     - `after_hours_gap` (+15): sells emergency/after-hours service but lists limited office
-       hours, or there's no sign calls are answered after hours.
+     - `phone_answered_24_7`: reachable around the clock ("on call 24/7", "24/7 emergency
+       response", "technicians on call no matter the time"). Listed office hours that end
+       before ~6pm (or no weekend hours) make it `no`, even next to a "24/7 emergency service"
+       line. The reason notes office hours. Earns no points on its own.
+     - `after_hours_gap` (+15): yes ONLY with evidence of limited coverage: listed hours that
+       end before ~6pm or no weekend hours while selling emergency service, or a review saying
+       they couldn't be reached after hours. Advertising emergency service alone is not a gap.
+       An answering service covering after hours makes it `no` (no double-counting).
+     - `missed_call_reviews` (+20): a call or message went unanswered or unreturned.
+       Technician no-shows, late arrivals or bad work don't count.
      - `true_online_booking`: customers pick a time slot themselves online. A callback or
        contact form does not count. `phone_only_booking` (+10) is earned when the answer is
        `no` (`no_evidence` earns 0).
@@ -157,6 +167,9 @@ This is the same approach as tripwire: the model classifies text, plain code com
 - It reports accuracy, a confusion matrix, and every miss with its breakdown.
 - `--holdout` runs once with the points table frozen.
 - Target: 50 labels (10 yes, 10 no, 30 unsure), all labeled before looking at any scores.
+- `sieve labels --campaign <name>` writes `out/<name>/labels_blind.csv` (gitignored): 50
+  scored companies at evenly spaced score ranks, shuffled, with name, website, Maps URL,
+  rating, review count and an empty label. No score, band, answers or quotes.
 - Tune by editing the points table only, never the labels.
 
 `sieve run` runs every stage in order and resumes where the last run stopped (DuckDB, one file

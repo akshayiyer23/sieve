@@ -455,3 +455,30 @@ def test_prompt_marks_gaps(con):
     prompt = classify_prompt(load_evidence(con, "example-comfort.example"), ["contact"])
     assert "[...] marks a gap: never quote across it." in prompt
     assert prompt.index(f'<page url="{CONTACT}">') < prompt.index(f'<page url="{HOME}">')
+
+
+# --- the blind label sheet ----------------------------------------------------------------------
+
+def test_blind_sample_hides_scores_and_spans_the_range(tmp_path):
+    from sieve.evaluate import BLIND_COLUMNS, blind_sample, write_blind
+
+    con = db.connect(tmp_path / "blind.duckdb")
+    for i in range(100):
+        cid = f"co{i:03d}.example"
+        con.execute("INSERT INTO companies (company_id, name, domain, rating, review_count, place_ids) "
+                    "VALUES (?, ?, ?, 4.5, ?, [])", [cid, f"Fake Company {i:03d}", cid, i])
+        con.execute("INSERT INTO scores (company_id, answers, dropped_quotes, score, fit, timing, band, "
+                    "score_breakdown, confidence, needs_review, scored_at) VALUES (?, '[]', 0, ?, 0, 0, 'okay', "
+                    "'secret breakdown', 'high', false, ?)", [cid, i, db.now()])
+    rows = blind_sample(con, 50)
+    assert len(rows) == 50 and list(rows[0]) == BLIND_COLUMNS
+    assert all(r["label"] == "" for r in rows)
+    picked = sorted(int(r["name"][-3:]) for r in rows)
+    assert picked[0] <= 2 and picked[-1] >= 97                 # lowest and highest scorers both in
+    assert [int(r["name"][-3:]) for r in rows] != sorted(picked, reverse=True)   # not in score order
+    assert blind_sample(con, 50) == rows                        # same sheet every time
+    out = tmp_path / "labels_blind.csv"
+    write_blind(rows, out)
+    text = out.read_text()
+    assert text.splitlines()[0] == ",".join(BLIND_COLUMNS)
+    assert "secret breakdown" not in text and "okay" not in text and "score" not in text.lower()
