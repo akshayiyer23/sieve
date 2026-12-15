@@ -362,7 +362,8 @@ Breakdowns:
 | Plumbing/heating/AC company | 16,939 -> 11,220 | 765 -> 753 | $0.0415 -> $0.0300 |
 
 - **Answers:**
-  - Every answer asked both times was the same, with the same quotes, except one.
+  - Every answer asked both times was the same except one. One yes cited a different line of
+    the same homepage.
   - The second company's `after_hours_gap` went from yes to no. The model's reason: a review
     shows an answering service takes after-hours calls, so calls are covered.
   - That review now lands under the new `uses_human_answering_service` (+15). The company
