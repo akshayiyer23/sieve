@@ -54,10 +54,18 @@ class Checked:
 
 
 def find_quote(quote: str, sources: list[Source], cited_url: str | None) -> Source | None:
-    """The source holding the quote, preferring the URL the model cited."""
+    """The source holding the quote, preferring the URL the model cited.
+
+    Falls back to comparing with every space removed: text extraction can glue words that
+    sat in separate tags ("HoursMon to Fri" on the page, "Hours Mon to Fri" in the quote).
+    Every other character must still match in order."""
     q = clean_quote(quote)
     ordered = sorted(sources, key=lambda s: s.url != cited_url)
-    return next((s for s in ordered if q in s.text), None)
+    found = next((s for s in ordered if q in s.text), None)
+    if found:
+        return found
+    q_tight = q.replace(" ", "")
+    return next((s for s in ordered if q_tight in s.text.replace(" ", "")), None)
 
 
 def check_answer(question: str, answer: dict, sources: list[Source]) -> Checked:

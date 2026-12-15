@@ -388,3 +388,59 @@ Breakdowns:
     Leftover companies are picked up by the next run.
   - Classify `max_tokens` went from 12,000 to 6,000. Pilot replies were about 750 tokens.
   - The first campaign's Claude cap is $5.50.
+
+## 2026-12-14: first full run, stages 1-5
+
+Ran source, scrape, filter and score on the full campaign: 12 towns, one search term and 6
+Indeed searches. Every number below is from the run's own logs.
+
+| Step | Companies |
+|---|---|
+| Raw places | 310 |
+| After dedup | 304 (6 merged) |
+| With a website | 190 |
+| Scraped | 167 ok, 9 thin, 4 blocked, 10 failed (failed again on a retry) |
+| Filter | 110 pass, 189 rejected, 5 retry (scrape failed); 292 decided by rules, 7 by Haiku |
+| Scored | 110: 7 great, 71 okay, 25 bad, 7 disqualified |
+| 65 or more | 30 (the target is 25) |
+
+- **Spend:** Apify $3.5529 against an estimate of $5.76. Claude $2.9289, under the $5.50
+  cap. Classify averaged $0.026 per company.
+- **Quality checks:** 0 rows need review. 3 quotes dropped, out of 205 yes answers. 105
+  companies have high confidence and 5 medium.
+- **Disqualified (7):** 4 commercial only, 2 over 2,000 reviews, 2 franchise or chain. One
+  company had two.
+
+### 1. One dropped quote was our fault
+- **What:** 4 quotes were dropped at first. Three were real misquotes: "We" for "I" in a
+  review, "They do" for "I do", and one cut off with "...".
+- The fourth was a false drop. Text extraction glued two words from separate tags, so the
+  page reads "HoursMon to Fri". The model quoted "Hours Mon to Fri", which is what the page
+  shows a visitor.
+- **Fix:** If the plain match fails, the quote check compares again with every space removed.
+  Every other character must still match in order. Re-scoring was free: dropped quotes went
+  from 4 to 3, and that company went from 40 to 55.
+
+### 2. Real quotes, doubtful answers: what the quote check can't catch
+- The quote check proves a quote exists. It doesn't prove the answer follows from it. In the
+  top 30:
+  - **missed_call_reviews yes on a no-show:** a review about a technician not showing up on a
+    weekend. The rubric says late technicians don't count.
+  - **after_hours_gap yes on evidence of the opposite:** a homepage testimonial says the
+    company answered on a Sunday and came within the hour.
+- **Open:** Hand labels (`sieve eval`) will measure how often this happens. Possible fixes
+  are tighter rubric wording or a second check on borderline answers.
+
+### 3. A Google Maps listing linked to another company's website
+- One top-30 company in Staten Island links to a website whose domain names a California
+  town. Its site evidence may describe a different business.
+- **Open:** Compare the phone number or address on the site with the Maps listing before
+  scoring.
+
+### 4. Hiring found almost nothing
+- Indeed returned 33 job posts against 150 requested. One matched a company by exact
+  normalized name, and that post is older than 60 days. No company earned hiring points.
+- The 30 companies at 65 or more qualified on reviews, after-hours gaps and phone-only
+  booking.
+- **Open:** Fuzzy matching is ruled out by design. Better coverage would come from more job
+  queries or matching on the company's domain where Indeed gives one.

@@ -93,6 +93,12 @@ def test_quote_wrapped_in_quote_marks_still_matches():
     assert check_answer("x", yes('"Left two voicemails"', MAPS), SOURCES).answer == "yes"
 
 
+def test_words_glued_by_text_extraction_still_match():
+    glued = [Source.of(HOME, "page", "Astoria, NY 11105 HoursMon to Fri: 7AM to 7PM Emergency: 24/7 Service Area")]
+    assert check_answer("x", yes("Hours Mon to Fri: 7AM to 7PM Emergency: 24/7"), glued).answer == "yes"
+    assert check_answer("x", yes("Hours Mon to Sat: 7AM to 7PM"), glued).answer == "no_evidence"
+
+
 def test_made_up_quote_is_dropped_to_no_evidence():
     c = check_answer("phone_answered_24_7", yes("Our phones are answered by a live person 24/7."), SOURCES)
     assert (c.answer, c.model_answer) == ("no_evidence", "yes")
