@@ -498,3 +498,62 @@ Fixes from a hand review of the first top 30:
 - The blind label sheet was drawn from the last complete scoring (110 companies under the
   previous rubric), minus the 2 companies now rejected as website mismatches. The sheet shows
   no scores, so the scores only spread the picks across the range.
+
+## 2026-12-15: re-score finished, prompt caching, quote patterns
+
+The Anthropic spend limit was raised, and `sieve score` classified the 71 pending companies.
+
+### 1. Prompt caching on the classify call
+- **What:** The system prompt (instructions plus the rubric, about 3,950 tokens) is the same
+  for every company.
+- **Fix:**
+  - The prompt carries `cache_control`, and the first call runs alone to write the cache.
+  - Cost now counts cache writes at 1.25x and reads at 0.1x the input price.
+  - The budget's worst case prices every prompt token as a write.
+- **Measured, same rubric:**
+
+| | Companies | Uncached input / company | Cache read / company | Cost / company |
+|---|---|---|---|---|
+| No caching | 39 | 9,789 tokens | 0 | $0.0265 |
+| With caching | 71 | 5,522 tokens | 3,952 tokens (one 4,009-token write) | $0.0189 |
+
+  Cost per company fell 29%.
+
+### 2. Quote patterns: the answer must rest on the right evidence
+- **What:** After the re-score, two of the 16 companies at 65 or more had
+  `after_hours_gap: yes` resting on an emergency-service line ("…emergency repairs…") with no
+  listed hours. The model's reasons pointed to Google Maps hours, which are context and can't
+  be quoted, or admitted the site doesn't clearly sell emergency service.
+- **Fix:**
+  - New `points.quote_patterns`: a page quote for `after_hours_gap` must show listed hours
+    (a time, "9-5" or "closed") or calls going to a message ("leave a message",
+    "voicemail").
+  - Review quotes are exempt.
+  - A miss becomes `no_evidence` and counts as a dropped quote.
+- **One false drop on the first try:** a site's "If it's after hours or the weekend, please
+  leave a message…" was dropped. That is real evidence of limited coverage, so the message
+  phrases were added to the pattern.
+- Plain "after hours" stays out of the pattern, because "emergency service after hours" is
+  the advertising-only case.
+- Re-scoring was free each time.
+
+### 3. Result: 14 companies at 65 or more, down from 30
+- **Bands:** 2 great, 59 okay, 41 bad, 8 disqualified. 3 need review and 3 quotes were
+  dropped.
+- **Scores:** 85 (2), 70 (5), 65 (7), 60 (4), 55 (1), 50 (42), 40 (39), 30 (2), 0 (8).
+- **New disqualification:** one company now matches `uses_ai_receptionist`.
+- **Of the first top 30, 13 are still at 65 or more.** All 17 that fell lost
+  `after_hours_gap`:
+  - 7 advertised emergency service without limited listed hours.
+  - 7 have site text the model read as round-the-clock coverage ("on call 24/7", "24/7
+    emergency response", hours to 10pm every day).
+  - 2 hit the contradiction rule.
+  - 1 failed the new quote pattern.
+  - One of them also lost its missed-call answer, a no-show review.
+- **Where the score now comes from:** 42 companies sit at exactly 50 (residential, 20-500
+  reviews, rating 3.5+, no online booking) with no timing signal. Missed-call reviews (12
+  companies) and the narrower after-hours gap (10) are what lift a company above 50. Hiring
+  still contributes nothing.
+- **Open (not decided):** the target of 25 at 65 or more isn't met. Possible levers are a
+  lower threshold, more towns or search terms in sourcing, a working hiring signal, or a
+  different points table. That's a decision for the campaign owner.

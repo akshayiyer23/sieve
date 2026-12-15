@@ -23,7 +23,7 @@ only._
 | Scraped (ok or thin) | 176 |
 | Passed filter | 110 |
 | Scored | 110 |
-| Qualified (at or above threshold 65) | 30 |
+| Qualified (at or above threshold 65) | 14 (30 under the first rubric; see the build log) |
 | Enriched | TBD |
 | Enrichments avoided | TBD |
 
@@ -31,17 +31,17 @@ only._
 
 | Item | Value |
 |---|---|
-| Claude | $2.9289 (classify $2.8552 for 110, summaries $0.0729 for 176, filter $0.0008 for 7) |
+| Claude | $5.3047 in all: two full classify passes (rubric changed), summaries $0.0729, filter $0.0031. Classify per company: $0.0265 uncached, $0.0189 with prompt caching |
 | Apify | $3.5529 (estimate was $5.76) |
 | Apollo credits | TBD (stage 7 not built) |
-| Cost per qualified company | $0.216 ($6.4818 / 30), before enrichment |
+| Cost per qualified company | $0.633 ($8.8576 / 14), before enrichment, including the re-classification |
 
 ## Quote check
 
 | Metric | Value |
 |---|---|
-| Quotes returned (model answered yes) | 205 |
-| Quotes dropped (not found in evidence) | 3 |
+| Quotes returned (model answered yes) | 209 |
+| Quotes dropped | 3 (1 not found in the evidence, 2 not the evidence the question needs) |
 
 ## Accuracy
 

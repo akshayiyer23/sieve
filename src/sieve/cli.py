@@ -417,7 +417,7 @@ async def _score(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool,
     try:
         if todo and key:
             judge = AnthropicParser(model, key, stage5.answer_schema(questions), stage5.CLASSIFY_MAX_TOKENS,
-                                    effort=stage5.CLASSIFY_EFFORT)
+                                    effort=stage5.CLASSIFY_EFFORT, cache_system=True)
             done, errors = await stage5.classify_pending(con, run_id, todo, campaign, judge, budget)
         counts = {"classified": done, **stage5.score_all(con, campaign), "errors": len(errors)}
         db.finish_run(con, run_id, "partial" if errors else "success", counts, budget.spent_usd,

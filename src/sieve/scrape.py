@@ -444,9 +444,7 @@ async def summarize_pending(con, run_id: str, summarize, model: str, budget: Bud
         con.execute(
             "INSERT INTO spend VALUES (?, 'anthropic', ?, ?, NULL, ?, ?)",
             [run_id, f"summary|{company_id}", out.usd,
-             json.dumps({"model": out.model, "input_tokens": out.input_tokens,
-                         "output_tokens": out.output_tokens, "stop_reason": out.stop_reason}),
-             db.now()],
+             json.dumps(out.usage()), db.now()],
         )
         if out.text is None:
             errors.append(f"{company_id}: no summary (stop_reason {out.stop_reason})")

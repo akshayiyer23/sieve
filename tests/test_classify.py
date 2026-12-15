@@ -99,6 +99,27 @@ def test_words_glued_by_text_extraction_still_match():
     assert check_answer("x", yes("Hours Mon to Sat: 7AM to 7PM"), glued).answer == "no_evidence"
 
 
+HOURS = (r"\d{1,2}(:\d{2})?\s*(am|pm|a\.m\.|p\.m\.)|\b\d{1,2}\s*[-–—]\s*\d{1,2}\b|\bclosed\b"
+         r"|leave a message|voicemail|answering machine")
+
+
+@pytest.mark.parametrize("quote,kind,kept", [
+    ("Hours Monday - Friday 8:30am - 4:45pm Emergency Services Available", "page", True),
+    ("Mon–Fri 9–5 · Sun 9–3 · Text anytime", "page", True),
+    ("Saturday - Sunday: Closed for the weekend", "page", True),
+    ("If it's after hours or the weekend, please leave a message and a technician will call", "page", True),
+    ("Emergency service available after hours", "page", False),     # an offer, not a gap
+    ("emergency repairs, or a complete system installation, we're here to serve you", "page", False),
+    ("Nobody picked up when I called at night", "review", True),     # reviews are exempt
+])
+def test_quote_patterns_require_the_right_evidence(quote, kind, kept):
+    src = [Source.of(MAPS if kind == "review" else HOME, kind, quote)]
+    c = check_answer("after_hours_gap", yes(quote, src[0].url), src, HOURS)
+    assert (c.answer == "yes") is kept
+    if not kept:
+        assert c.dropped == "quote isn't the evidence this question needs (points.quote_patterns)"
+
+
 def test_made_up_quote_is_dropped_to_no_evidence():
     c = check_answer("phone_answered_24_7", yes("Our phones are answered by a live person 24/7."), SOURCES)
     assert (c.answer, c.model_answer) == ("no_evidence", "yes")
@@ -482,3 +503,50 @@ def test_blind_sample_hides_scores_and_spans_the_range(tmp_path):
     text = out.read_text()
     assert text.splitlines()[0] == ",".join(BLIND_COLUMNS)
     assert "secret breakdown" not in text and "okay" not in text and "score" not in text.lower()
+
+
+# --- prompt caching -----------------------------------------------------------------------------
+
+def test_cost_counts_cache_writes_and_reads():
+    from sieve.llm import cost
+    # Sonnet $2 / $10 per MTok: 1,000 uncached + 2,500 written (1.25x) + 0 read, 500 out
+    assert cost("claude-sonnet-5-5", 1000, 500, 2500, 0) == pytest.approx((1000 + 3125) * 2e-6 + 500 * 1e-5)
+    # the same prompt read from cache (0.1x)
+    assert cost("claude-sonnet-5-5", 1000, 500, 0, 2500) == pytest.approx((1000 + 250) * 2e-6 + 500 * 1e-5)
+
+
+def test_parser_marks_the_system_prompt_for_caching():
+    from types import SimpleNamespace
+
+    from sieve.llm import AnthropicParser
+
+    sent = {}
+
+    async def create(**kwargs):
+        sent.update(kwargs)
+        usage = SimpleNamespace(input_tokens=900, output_tokens=50, cache_creation_input_tokens=0,
+                                cache_read_input_tokens=2400)
+        text = SimpleNamespace(type="text", text='{"passes": true, "website_matches_listing": true, "reason": "ok"}')
+        return SimpleNamespace(content=[text], stop_reason="end_turn", usage=usage)
+
+    from sieve.filter import Verdict
+    parser = AnthropicParser("claude-sonnet-5-5", "test-key-not-real", Verdict, 300, cache_system=True)
+    parser.client = SimpleNamespace(messages=SimpleNamespace(create=create))
+    out = asyncio.run(parser("RUBRIC TEXT", "evidence"))
+    assert sent["system"] == [{"type": "text", "text": "RUBRIC TEXT", "cache_control": {"type": "ephemeral"}}]
+    assert (out.cache_read_tokens, out.parsed.passes) == (2400, True)
+    assert out.usage()["cache_read_tokens"] == 2400
+
+
+def test_first_classify_call_runs_alone_to_write_the_cache(con):
+    events = []
+
+    class Ordered(FakeClassifier):
+        async def __call__(self, system, prompt):
+            events.append("start")
+            await asyncio.sleep(0.01)
+            events.append("end")
+            return await super().__call__(system, prompt)
+
+    classify(con, Ordered({}))
+    assert events[:2] == ["start", "end"]        # call 1 finished before call 2 started

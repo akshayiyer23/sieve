@@ -26,15 +26,24 @@ PRICES_PER_MTOK: dict[str, tuple[float, float]] = {
 TOKENS_PER_CHAR_MAX = 1 / 2.5
 
 
-def cost(model: str, input_tokens: int, output_tokens: int) -> float:
+# Prompt caching (5-minute TTL): a cache write costs 1.25x the input price, a read 0.1x.
+CACHE_WRITE_X = 1.25
+CACHE_READ_X = 0.10
+
+
+def cost(model: str, input_tokens: int, output_tokens: int, cache_write_tokens: int = 0,
+         cache_read_tokens: int = 0) -> float:
+    """`input_tokens` is the uncached remainder, as the API reports it."""
     if model not in PRICES_PER_MTOK:
         raise KeyError(f"no price for model {model!r}; add it to PRICES_PER_MTOK after checking")
     price_in, price_out = PRICES_PER_MTOK[model]
-    return (input_tokens * price_in + output_tokens * price_out) / 1_000_000
+    paid_in = input_tokens + cache_write_tokens * CACHE_WRITE_X + cache_read_tokens * CACHE_READ_X
+    return (paid_in * price_in + output_tokens * price_out) / 1_000_000
 
 
 def worst_case(model: str, prompt_chars: int, max_tokens: int) -> float:
-    return cost(model, int(prompt_chars * TOKENS_PER_CHAR_MAX) + 1, max_tokens)
+    """Every prompt token priced as a cache write, the dearest case."""
+    return cost(model, 0, max_tokens, cache_write_tokens=int(prompt_chars * TOKENS_PER_CHAR_MAX) + 1)
 
 
 class Budget:
@@ -72,10 +81,19 @@ class Completion:
     output_tokens: int
     stop_reason: str | None
     parsed: BaseModel | None = None          # structured output, when the call asked for one
+    cache_write_tokens: int = 0
+    cache_read_tokens: int = 0
 
     @property
     def usd(self) -> float:
-        return cost(self.model, self.input_tokens, self.output_tokens)
+        return cost(self.model, self.input_tokens, self.output_tokens, self.cache_write_tokens,
+                    self.cache_read_tokens)
+
+    def usage(self) -> dict:
+        """The token counts logged with each spend row."""
+        return {"model": self.model, "input_tokens": self.input_tokens, "output_tokens": self.output_tokens,
+                "cache_write_tokens": self.cache_write_tokens, "cache_read_tokens": self.cache_read_tokens,
+                "stop_reason": self.stop_reason}
 
 
 SUMMARY_MAX_TOKENS = 400
@@ -136,13 +154,14 @@ class AnthropicParser:
     """
 
     def __init__(self, model: str, api_key: str, schema: type[BaseModel], max_tokens: int,
-                 thinking: dict | None = None, effort: str | None = None):
+                 thinking: dict | None = None, effort: str | None = None, cache_system: bool = False):
         import anthropic
 
         self.model = model
         self.schema = schema
         self.max_tokens = max_tokens
         self.thinking = thinking          # None leaves the model's default
+        self.cache_system = cache_system  # the system prompt is the same on every call: cache it
         self.output_config: dict = {
             "format": {"type": "json_schema", "schema": anthropic.transform_schema(schema)},
         }
@@ -154,10 +173,12 @@ class AnthropicParser:
         import pydantic
 
         extra = {"thinking": self.thinking} if self.thinking else {}
+        system_param = ([{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+                        if self.cache_system else system)
         response = await self.client.messages.create(
             model=self.model,
             max_tokens=self.max_tokens,
-            system=system,
+            system=system_param,
             messages=[{"role": "user", "content": prompt}],
             output_config=self.output_config,
             **extra,
@@ -176,6 +197,8 @@ class AnthropicParser:
             output_tokens=response.usage.output_tokens,
             stop_reason=response.stop_reason,
             parsed=parsed,
+            cache_write_tokens=response.usage.cache_creation_input_tokens or 0,
+            cache_read_tokens=response.usage.cache_read_input_tokens or 0,
         )
 
     async def aclose(self) -> None:

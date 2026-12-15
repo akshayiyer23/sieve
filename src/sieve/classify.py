@@ -246,8 +246,10 @@ def pending_classifications(con, rubric_text: str) -> list[str]:
 
 
 def stale_classifications(con, rubric_text: str) -> int:
+    """Passing companies whose classification is from an older rubric (they'll be redone)."""
     return con.execute(
-        "SELECT count(*) FROM classifications WHERE rubric_sha IS DISTINCT FROM ?",
+        "SELECT count(*) FROM classifications k JOIN filter_decisions f USING (company_id) "
+        "WHERE f.decision = 'pass' AND k.rubric_sha IS DISTINCT FROM ?",
         [rubric_sha(rubric_text)]).fetchone()[0]
 
 
@@ -285,9 +287,7 @@ async def classify_pending(con, run_id: str, company_ids: list[str], campaign: C
         con.execute(
             "INSERT INTO spend VALUES (?, 'anthropic', ?, ?, NULL, ?, ?)",
             [run_id, f"classify|{company_id}", out.usd,
-             json.dumps({"model": out.model, "input_tokens": out.input_tokens,
-                         "output_tokens": out.output_tokens, "stop_reason": out.stop_reason}),
-             db.now()],
+             json.dumps(out.usage()), db.now()],
         )
         if out.parsed is None:
             errors.append(f"{company_id}: no valid answers (stop_reason {out.stop_reason}); retried next run")
@@ -302,7 +302,11 @@ async def classify_pending(con, run_id: str, company_ids: list[str], campaign: C
         )
         done += 1
 
-    await asyncio.gather(*(one(cid) for cid in company_ids))
+    # The first call runs alone so it writes the prompt cache (the rubric and instructions);
+    # the rest start after it and read the cache instead of each writing their own.
+    if company_ids:
+        await one(company_ids[0])
+        await asyncio.gather(*(one(cid) for cid in company_ids[1:]))
     return done, errors
 
 
@@ -321,7 +325,7 @@ def score_all(con, campaign: Campaign, today: datetime | None = None) -> dict:
     out = []
     for company_id, answers_json in rows:
         ev = load_evidence(con, company_id)
-        checked = check_all(json.loads(answers_json), questions, ev.sources())
+        checked = check_all(json.loads(answers_json), questions, ev.sources(), campaign.points.quote_patterns)
         result = score(campaign, ev.facts_for_score(), checked, today)
         level, detail = confidence(ev.scrape_status, len(ev.pages), len(ev.reviews), checked)
         dropped = sum(c.dropped is not None for c in checked)

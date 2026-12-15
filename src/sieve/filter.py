@@ -282,9 +282,7 @@ async def decide_with_model(con, run_id: str, items: list[tuple[Company, str]], 
         con.execute(
             "INSERT INTO spend VALUES (?, 'anthropic', ?, ?, NULL, ?, ?)",
             [run_id, f"filter|{co.company_id}", out.usd,
-             json.dumps({"model": out.model, "input_tokens": out.input_tokens,
-                         "output_tokens": out.output_tokens, "stop_reason": out.stop_reason}),
-             db.now()],
+             json.dumps(out.usage()), db.now()],
         )
         if not isinstance(out.parsed, Verdict):
             errors.append(f"{co.company_id}: no verdict (stop_reason {out.stop_reason})")

@@ -68,7 +68,7 @@ def find_quote(quote: str, sources: list[Source], cited_url: str | None) -> Sour
     return next((s for s in ordered if q_tight in s.text.replace(" ", "")), None)
 
 
-def check_answer(question: str, answer: dict, sources: list[Source]) -> Checked:
+def check_answer(question: str, answer: dict, sources: list[Source], pattern: str | None = None) -> Checked:
     said = answer.get("answer", "no_evidence")
     quote, url, reason = answer.get("quote"), answer.get("url"), answer.get("reason")
     if said != "yes":
@@ -82,9 +82,15 @@ def check_answer(question: str, answer: dict, sources: list[Source]) -> Checked:
     # An embed URL is one "word"; anything else that short would match almost any page.
     if found.kind != "embed" and len(clean_quote(quote).split()) < MIN_QUOTE_WORDS:
         return Checked(question, "no_evidence", quote, url, reason, said, "quote too short to check")
+    if pattern and found.kind == "page" and not re.search(pattern, quote, re.IGNORECASE):
+        return Checked(question, "no_evidence", quote, found.url, reason, said,
+                       "quote isn't the evidence this question needs (points.quote_patterns)")
     return Checked(question, "yes", quote, found.url, reason, said)
 
 
-def check_all(answers: dict[str, dict], questions: list[str], sources: list[Source]) -> list[Checked]:
+def check_all(answers: dict[str, dict], questions: list[str], sources: list[Source],
+              patterns: dict[str, str] | None = None) -> list[Checked]:
     """Every rubric question, in rubric order. A question the model skipped is no_evidence."""
-    return [check_answer(q, answers.get(q) or {"answer": "no_evidence"}, sources) for q in questions]
+    patterns = patterns or {}
+    return [check_answer(q, answers.get(q) or {"answer": "no_evidence"}, sources, patterns.get(q))
+            for q in questions]

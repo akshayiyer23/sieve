@@ -100,6 +100,9 @@ This is the same approach as tripwire: the model classifies text, plain code com
      `output_config.format` (`anthropic.transform_schema`), validated in code: `messages.parse()`
      raises on a reply cut off at max_tokens, which would lose the token usage and the spend log.
      Sonnet keeps adaptive thinking at effort `medium`; Haiku calls disable thinking.
+   - **Prompt caching:** the classify system prompt (preamble + rubric, ~3,950 tokens) carries
+     `cache_control`. The first call runs alone to write the cache; the rest read it. Cost
+     counts cache writes at 1.25x and reads at 0.1x. Measured: $0.0265 -> $0.0189 per company.
    - Evidence in the prompt: page text with URLs (`<page url>`), review texts (`<review url>`),
      embed URLs found in HTML (quotable), plus context that is not quotable: the stage 3
      summary, Google Maps opening hours, and job posts with dates. Regex matches are labeled
@@ -134,6 +137,9 @@ This is the same approach as tripwire: the model classifies text, plain code com
      case. A `yes` whose quote isn't found, has no quote, or is under 2 words becomes
      `no_evidence`. A quote found at another URL keeps its yes, with the URL corrected. Count
      dropped quotes per company and in total.
+   - `points.quote_patterns`: a regex a yes quote from a page must match, so the quote is the
+     evidence the rubric asks for (e.g. `after_hours_gap` needs listed hours or "leave a
+     message"). Review quotes are exempt. A miss becomes `no_evidence`, counted as dropped.
    - c. Code computes the score. The score is fit + timing (capped); any disqualifier makes it 0.
      Store the breakdown, e.g.
      `residential +20 | 140 reviews +10 | hiring dispatcher +30 | missed-call review +20 = 80`.
@@ -224,6 +230,9 @@ Every command takes `--pilot`.
     filter, summary and personalize steps.
   - `claude-sonnet-5-5`: $2 / $10 per MTok. Used for classify.
   - Sonnet 5.5 rejects forced `tool_choice`, so stage 5 uses structured outputs.
+  - Prompt caching (5-minute TTL): write 1.25x input price, read 0.1x; minimum cacheable
+    prefix 512 tokens on Sonnet 5.5 and Haiku 5.5. `usage.input_tokens` is the uncached part;
+    `cache_creation_input_tokens` and `cache_read_input_tokens` are separate (checked 2026-12-15).
 - **Apify Google Maps:** `compass/crawler-google-places`.
   - Inputs: `searchStringsArray`, `locationQuery`, `maxCrawledPlacesPerSearch`, `maxReviews`,
     `reviewsSort`, `language`.

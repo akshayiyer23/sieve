@@ -92,6 +92,21 @@ class Points(_Strict):
     answers: dict[str, str] = {}
     labels: dict[str, str] = {}              # signal -> text in the score breakdown
     conflicts: list[Conflict] = []
+    # question -> regex a yes quote from a page must match (case-insensitive), so the quote is
+    # the evidence the rubric asks for. Review quotes are exempt.
+    quote_patterns: dict[str, str] = {}
+
+    @field_validator("quote_patterns")
+    @classmethod
+    def _patterns_compile(cls, v: dict[str, str]) -> dict[str, str]:
+        import re
+
+        for q, pattern in v.items():
+            try:
+                re.compile(pattern)
+            except re.error as e:
+                raise ValueError(f"{q}: not a valid regex: {e}") from e
+        return v
 
     @field_validator("answers")
     @classmethod
