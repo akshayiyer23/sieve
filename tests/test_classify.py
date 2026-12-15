@@ -25,7 +25,8 @@ from sieve.verify import Checked, Source, check_all, check_answer, normalize
 
 TODAY = datetime(2026, 12, 14)
 QUESTIONS = ["residential_hvac", "missed_call_reviews", "phone_answered_24_7", "after_hours_gap",
-             "true_online_booking", "uses_answering_service", "franchise_or_chain", "commercial_only"]
+             "true_online_booking", "uses_ai_receptionist", "uses_human_answering_service", "franchise_or_chain",
+             "commercial_only"]
 HOME = "https://example-comfort.example/"
 CONTACT = "https://example-comfort.example/contact"
 MAPS = "https://www.google.com/maps/place/?q=place_id:FAKE1"
@@ -46,15 +47,16 @@ def hvac_campaign():
     points = c.points.model_copy(update={
         "fit": {"residential_hvac": 20, "review_count_20_500": 10, "rating_3_5_plus": 10},
         "timing": {"cap": 60, "hiring_phone_staff": 30, "missed_call_reviews": 20, "after_hours_gap": 15,
-                   "phone_only_booking": 10},
-        "disqualifiers": ["uses_answering_service", "franchise_or_chain", "supply_or_school", "outside_area",
+                   "uses_human_answering_service": 15, "phone_only_booking": 10},
+        "disqualifiers": ["uses_ai_receptionist", "franchise_or_chain", "supply_or_school", "outside_area",
                           "commercial_only", "review_count_over_2000"],
         "answers": {"phone_only_booking": "true_online_booking = no"},
         "conflicts": [Conflict(if_yes=["phone_answered_24_7", "after_hours_gap"], zero="after_hours_gap",
                                reason="contradiction: 24/7 answered vs after-hours gap")],
         "labels": {"residential_hvac": "residential", "missed_call_reviews": "missed-call review",
                    "after_hours_gap": "after-hours gap", "phone_only_booking": "no online booking",
-                   "franchise_or_chain": "franchise or chain", "uses_answering_service": "answering service"},
+                   "franchise_or_chain": "franchise or chain", "uses_ai_receptionist": "AI receptionist",
+                   "uses_human_answering_service": "pays for an answering service"},
     })
     filt = c.filter.model_copy(update={"allowed_states": ["NJ", "NY"],
                                        "exclude_name_patterns": ["supply", "school", "duct"]})
@@ -179,7 +181,7 @@ def test_timing_is_capped():
     assert "timing capped at 60 (-15)" in r.breakdown and r.band == "great"
 
 
-@pytest.mark.parametrize("answer_dq", ["uses_answering_service", "franchise_or_chain", "commercial_only"])
+@pytest.mark.parametrize("answer_dq", ["uses_ai_receptionist", "franchise_or_chain", "commercial_only"])
 def test_rubric_disqualifier_zeroes_the_score(answer_dq):
     r = score(hvac_campaign(), facts(), checked(residential_hvac="yes", **{answer_dq: "yes"}), TODAY)
     assert (r.score, r.band, r.disqualifiers) == (0, "disqualified", [answer_dq])
@@ -192,6 +194,20 @@ def test_data_disqualifiers():
     assert score(camp, facts(reviews=2400), checked(), TODAY).disqualifiers == ["review_count_over_2000"]
     assert score(camp, facts(name="Mock HVAC Supply"), checked(), TODAY).disqualifiers == ["supply_or_school"]
     assert score(camp, facts(state=None), checked(), TODAY).disqualifiers == []   # unknown is not outside
+
+
+def test_human_answering_service_is_a_timing_signal_not_a_disqualifier():
+    r = score(hvac_campaign(), facts(), checked(residential_hvac="yes", uses_human_answering_service="yes",
+                                                true_online_booking="yes"), TODAY)
+    assert r.disqualifiers == [] and r.band == "okay"
+    assert r.breakdown == ("residential +20 | 176 reviews +10 | rating 4.6 +10 | "
+                           "pays for an answering service +15 = 55")
+
+
+def test_ai_receptionist_disqualifies_even_with_a_human_service():
+    r = score(hvac_campaign(), facts(), checked(uses_ai_receptionist="yes", uses_human_answering_service="yes"),
+              TODAY)
+    assert (r.score, r.band, r.disqualifiers) == (0, "disqualified", ["uses_ai_receptionist"])
 
 
 def test_every_disqualifier_is_listed():
@@ -250,7 +266,7 @@ def test_confidence_from_evidence_completeness():
     assert confidence("ok", 4, 10, all_answered)[0] == "high"
     half = [Checked(q, "no_evidence" if i % 2 else "no", None, None, None, "no") for i, q in enumerate(QUESTIONS)]
     level, detail = confidence("thin", 1, 2, half)
-    assert level == "medium" and detail == "1 page, 2 review texts, 4/8 questions answered"
+    assert level == "medium" and detail == "1 page, 2 review texts, 5/9 questions answered"
     assert confidence("failed", 0, 0, half)[0] == "low"
 
 
@@ -322,7 +338,8 @@ def classify(con, judge, cap=1.0):
     camp = hvac_campaign()
     run_id = db.start_run(con, "score", "example", True, 0.0)
     budget = Budget(cap)
-    done, errors = asyncio.run(classify_pending(con, run_id, pending_classifications(con), camp, judge, budget))
+    done, errors = asyncio.run(classify_pending(con, run_id, pending_classifications(con, camp.rubric_text),
+                                                camp, judge, budget))
     return done, errors, budget
 
 
@@ -381,4 +398,20 @@ def test_invalid_reply_is_logged_and_retried(con):
     done, errors, budget = classify(con, FakeClassifier({}, fail=True))
     assert done == 0 and len(errors) == 2 and budget.spent_usd > 0
     assert con.execute("SELECT count(*) FROM spend WHERE item LIKE 'classify|%'").fetchone()[0] == 2
-    assert len(pending_classifications(con)) == 2
+    assert len(pending_classifications(con, hvac_campaign().rubric_text)) == 2
+
+
+def test_rubric_change_reclassifies_and_stale_answers_are_never_scored(con):
+    classify(con, FakeClassifier({}))
+    assert score_all(con, hvac_campaign(), TODAY)["scored"] == 2
+    changed = hvac_campaign()
+    changed.rubric_text += "\n6. A new answer rule.\n"
+    assert len(pending_classifications(con, changed.rubric_text)) == 2
+    assert score_all(con, changed, TODAY)["scored"] == 0          # stale rows aren't scored
+    run_id = db.start_run(con, "score", "example", True, 0.0)
+    fake = FakeClassifier({})
+    done, _ = asyncio.run(classify_pending(con, run_id, pending_classifications(con, changed.rubric_text),
+                                           changed, fake, Budget(1.0)))
+    assert done == 2 and len(fake.prompts) == 2
+    assert con.execute("SELECT count(*) FROM classifications").fetchone()[0] == 2   # replaced, not added
+    assert score_all(con, changed, TODAY)["scored"] == 2

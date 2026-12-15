@@ -151,7 +151,7 @@ CREATE TABLE IF NOT EXISTS filter_decisions (
 ALTER TABLE filter_decisions ADD COLUMN IF NOT EXISTS rules_fired VARCHAR[];  -- every rejecting rule
 
 -- Stage 5a. The model's raw answers, one row per company. A re-run never classifies a company
--- that already has a row; scores are recomputed from these rows for free.
+-- that already has a row for the current rubric; scores are recomputed from these rows for free.
 CREATE TABLE IF NOT EXISTS classifications (
     company_id VARCHAR PRIMARY KEY,
     model VARCHAR NOT NULL,
@@ -163,6 +163,9 @@ CREATE TABLE IF NOT EXISTS classifications (
     run_id VARCHAR NOT NULL,
     classified_at TIMESTAMP NOT NULL
 );
+-- sha256 of the rubric sent. A row from an older rubric is stale: it's classified again and
+-- never scored. Added after the first stage 5 pilot, so older files get the column too.
+ALTER TABLE classifications ADD COLUMN IF NOT EXISTS rubric_sha VARCHAR;
 
 -- Stage 5b-d. Checked answers, score, band and confidence, all computed in code.
 CREATE TABLE IF NOT EXISTS scores (

@@ -12,6 +12,7 @@ recomputed from the stored answers for free.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import re
 from dataclasses import dataclass, field
@@ -169,13 +170,25 @@ def classify_prompt(ev: Evidence) -> str:
     return "\n".join(lines)
 
 
-def pending_classifications(con) -> list[str]:
+def rubric_sha(rubric_text: str) -> str:
+    return hashlib.sha256(rubric_text.encode()).hexdigest()
+
+
+def pending_classifications(con, rubric_text: str) -> list[str]:
+    """Passing companies with no classification for this exact rubric. Editing the rubric
+    makes every earlier answer stale, so those companies are classified again."""
     return [r[0] for r in con.execute("""
         SELECT f.company_id FROM filter_decisions f
         WHERE f.decision = 'pass'
-          AND f.company_id NOT IN (SELECT company_id FROM classifications)
+          AND f.company_id NOT IN (SELECT company_id FROM classifications WHERE rubric_sha = ?)
         ORDER BY f.company_id
-    """).fetchall()]
+    """, [rubric_sha(rubric_text)]).fetchall()]
+
+
+def stale_classifications(con, rubric_text: str) -> int:
+    return con.execute(
+        "SELECT count(*) FROM classifications WHERE rubric_sha IS DISTINCT FROM ?",
+        [rubric_sha(rubric_text)]).fetchone()[0]
 
 
 async def classify_pending(con, run_id: str, company_ids: list[str], campaign: Campaign, judge,
@@ -220,9 +233,11 @@ async def classify_pending(con, run_id: str, company_ids: list[str], campaign: C
             return
         parsed = out.parsed.model_dump()
         con.execute(
-            "INSERT INTO classifications VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT OR REPLACE INTO classifications (company_id, model, answers, summary, usd, "
+            "input_tokens, output_tokens, run_id, classified_at, rubric_sha) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             [company_id, out.model, json.dumps(parsed["answers"]), parsed["summary"], out.usd,
-             out.input_tokens, out.output_tokens, run_id, db.now()],
+             out.input_tokens, out.output_tokens, run_id, db.now(), rubric_sha(campaign.rubric_text)],
         )
         done += 1
 
@@ -231,15 +246,17 @@ async def classify_pending(con, run_id: str, company_ids: list[str], campaign: C
 
 
 def score_all(con, campaign: Campaign, today: datetime | None = None) -> dict:
-    """Check quotes and score every classified company that passed stage 4. Free; rewritten
-    on every run so a points-table change takes effect without new model calls."""
+    """Check quotes and score every company that passed stage 4 and is classified under the
+    current rubric. Free; rewritten on every run so a points-table change takes effect without
+    new model calls. Stale answers (from an older rubric) are never scored."""
     today = today or db.now()
     questions = rubric_questions(campaign.rubric_text)
     check_signals(campaign, questions)
     rows = con.execute("""
         SELECT k.company_id, k.answers FROM classifications k
-        JOIN filter_decisions f USING (company_id) WHERE f.decision = 'pass' ORDER BY k.company_id
-    """).fetchall()
+        JOIN filter_decisions f USING (company_id)
+        WHERE f.decision = 'pass' AND k.rubric_sha = ? ORDER BY k.company_id
+    """, [rubric_sha(campaign.rubric_text)]).fetchall()
     out = []
     for company_id, answers_json in rows:
         ev = load_evidence(con, company_id)

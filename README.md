@@ -77,7 +77,7 @@ breakdown:
 residential +20 | 140 reviews +10 | rating 4.6 +10 | hiring dispatcher +30 | missed-call review +20 = 90
 ```
 
-Fit is capped at 40 and timing at 60. Any disqualifier (franchise, answering service already in
+Fit is capped at 40 and timing at 60. Any disqualifier (franchise, an AI receptionist already in
 place, commercial only, outside the area) sets the score to 0. To change how companies rank, edit
 the numbers. The prompts don't change.
 

@@ -56,8 +56,12 @@ From the first campaign (HVAC owners, AI receptionist offer):
 | Timing (capped at 60) | Hiring phone staff (dispatcher, CSR, receptionist) | +30 | job posts dated in the last 60 days |
 | | A review mentions missed calls or no callback | +20 | rubric question |
 | | After-hours gap: sells emergency or after-hours service, but calls may go unanswered after hours | +15 | rubric question (`after_hours_gap`) |
+| | Pays for a human answering service: already pays for call coverage, a replacement opportunity | +15 | rubric question (`uses_human_answering_service`) |
 | | No true online booking: customers can't pick a time slot themselves | +10 | rubric question (`true_online_booking` is `no`) |
-| Disqualifiers (score = 0) | Answering service, franchise or chain, supply or school, outside the area, commercial only, more than 2,000 reviews | | rubric, data |
+| Disqualifiers (score = 0) | AI receptionist already in place, franchise or chain, supply or school, outside the area, commercial only, more than 2,000 reviews | | rubric, data |
+
+An answering service where it's unclear whether people or AI answer counts as a human
+answering service: a timing signal, not a disqualifier.
 
 The rubric also asks `phone_answered_24_7` (a person or service answers calls 24/7, not just
 "24/7 emergency service"). It earns no points itself; it's recorded with the office hours for
@@ -81,8 +85,11 @@ and the share of questions answered yes or no after the quote check. 0.75 or mor
 The quote check is also why a review can outweigh a website. In the pilot, one company's site
 advertised 24-hour emergency service and listed weekday office hours, which looks like an
 after-hours gap. But a customer review said an answering service took their call and the
-owner called back soon after. The model answered `uses_answering_service: yes` with that quote, code found it
-in the review text, and the company was disqualified: it already has what the offer sells.
+owner called back soon after. The model quoted that review and code found it in the review
+text. The first rubric treated any answering service as a disqualifier, which dropped the
+company. It now asks two questions instead: an AI receptionist disqualifies (the company
+already has what the offer sells), while a human answering service earns timing points (it
+already pays for call coverage, so the offer would be a replacement).
 
 ## Spend
 

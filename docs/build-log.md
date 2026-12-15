@@ -323,3 +323,20 @@ Breakdowns:
 - Points config gained `answers` (`phone_only_booking: true_online_booking = no`), `conflicts`
   (the contradiction rule) and `labels` (breakdown text). An unknown signal is an error before
   any call.
+
+### 6. Answering service split into AI vs human (same day)
+- **What:** The first rubric disqualified any answering service. But a company paying people
+  to answer its calls already spends money on call coverage, which makes it a replacement
+  opportunity, not a bad fit.
+- **Fix:**
+  - `uses_answering_service` became two questions.
+  - `uses_ai_receptionist` is a disqualifier.
+  - `uses_human_answering_service` is a +15 timing signal. When it's unclear whether people
+    or AI answer, the rubric says to answer the human one.
+  - In the points table, the change is one line in `timing` and one in `disqualifiers`. No
+    scoring code changed.
+- **Also fixed:** Editing the rubric left the stored answers stale. They have no entries for
+  the new questions, so a re-score would silently have treated both as `no_evidence`. Each
+  classification now stores the sha256 of the rubric it was made with. A rubric change makes
+  `sieve score` classify those companies again (shown in the dry run), and stale answers are
+  never scored.

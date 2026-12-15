@@ -100,7 +100,9 @@ This is the same approach as tripwire: the model classifies text, plain code com
      embed URLs found in HTML (quotable), plus context that is not quotable: the stage 3
      summary, Google Maps opening hours, and job posts with dates. Regex matches are labeled
      as pointers, not answers.
-   - A company with a `classifications` row is never sent again. Scores are recomputed from
+   - A company with a `classifications` row for the current rubric (`rubric_sha`) is never
+     sent again. Editing the rubric makes earlier rows stale: they're classified again and
+     never scored meanwhile. Scores are recomputed from
      stored answers on every run (free), so a points-table change needs no new calls.
    - The prompt includes the stage 3 regex matches (text + URL) as pointers. The phone and
      booking signals are rubric questions, not regex:
@@ -111,6 +113,9 @@ This is the same approach as tripwire: the model classifies text, plain code com
      - `true_online_booking`: customers pick a time slot themselves online. A callback or
        contact form does not count. `phone_only_booking` (+10) is earned when the answer is
        `no` (`no_evidence` earns 0).
+     - `uses_ai_receptionist` is a disqualifier. `uses_human_answering_service` (+15) is a
+       timing signal: the company already pays for call coverage, a replacement opportunity.
+       When it's unclear whether people or AI answer, the answer is the human one.
      - **Contradiction rule:** if `phone_answered_24_7` = yes AND `after_hours_gap` = yes,
        code gives 0 for `after_hours_gap` and sets `needs_review = true` with the reason
        "contradiction: 24/7 answered vs after-hours gap". The report counts `needs_review` rows.

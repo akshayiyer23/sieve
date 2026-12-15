@@ -358,7 +358,8 @@ async def _score(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool,
     except ValueError as e:
         console.print(f"[red]{campaign.name}: {e}[/red]")
         raise typer.Exit(code=2) from e
-    todo = stage5.pending_classifications(con)
+    todo = stage5.pending_classifications(con, campaign.rubric_text)
+    stale = stage5.stale_classifications(con, campaign.rubric_text)
     model = campaign.models.classify
     cap = campaign.limits.max_llm_usd_per_run
     system = stage5.CLASSIFY_PREAMBLE + campaign.rubric_text
@@ -375,7 +376,8 @@ async def _score(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool,
     table.add_row("Quote check + score", "every classified company, in code", "free")
     console.print(table)
     console.print(f"[bold]Estimated Claude total: at most ${est:.4f}[/bold] of a ${cap:.2f} cap.")
-    console.print(f"Skipping {done_before} company(ies) already classified.")
+    console.print(f"Skipping {done_before - stale} company(ies) already classified."
+                  + (f" {stale} classified under an older rubric will be classified again." if stale else ""))
     if est > cap:
         console.print("[red]Refusing to run: the upper bound is over the LLM cap.[/red]")
         raise typer.Exit(code=1)
