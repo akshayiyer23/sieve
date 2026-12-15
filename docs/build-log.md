@@ -340,3 +340,33 @@ Breakdowns:
   classification now stores the sha256 of the rubric it was made with. A rubric change makes
   `sieve score` classify those companies again (shown in the dry run), and stale answers are
   never scored.
+
+### 7. Classify input trimmed to ~8,000 characters of page text (2026-12-14)
+- **What:** The first classify prompts sent up to 32,000 characters of page text, mostly
+  navigation menus and boilerplate. That cost about $0.037 per company, so 150 companies
+  would have gone over the $3 LLM cap.
+- **Fix:**
+  - Page text is capped at about 8,000 characters per company.
+  - The sentences around each regex match (300 characters each side, cut at sentence ends)
+    go in first. Then the start of each page fills what's left, hint pages before the
+    homepage.
+  - Excerpts are joined with `[...]`, and the model is told never to quote across one. The
+    quote check still runs on the full page text.
+  - Reviews, job posts, the summary and Maps hours are unchanged.
+  - The LLM cap was raised to $6.00.
+- **Measured on the 2 pilot companies, before and after:**
+
+| | Input tokens | Output tokens | Cost |
+|---|---|---|---|
+| Independent HVAC contractor | 12,896 -> 9,504 | 742 -> 691 | $0.0332 -> $0.0259 |
+| Plumbing/heating/AC company | 16,939 -> 11,220 | 765 -> 753 | $0.0415 -> $0.0300 |
+
+- **Answers:**
+  - Every answer asked both times was the same, with the same quotes, except one.
+  - The second company's `after_hours_gap` went from yes to no. The model's reason: a review
+    shows an answering service takes after-hours calls, so calls are covered.
+  - That review now lands under the new `uses_human_answering_service` (+15). The company
+    scores 65 (okay) instead of being disqualified.
+  - The flip comes from the rubric now asking about the answering service directly, not from
+    lost evidence: the review is in both prompts.
+  - No quotes were dropped.

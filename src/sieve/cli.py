@@ -363,7 +363,8 @@ async def _score(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool,
     model = campaign.models.classify
     cap = campaign.limits.max_llm_usd_per_run
     system = stage5.CLASSIFY_PREAMBLE + campaign.rubric_text
-    est = sum(worst_case(model, len(system) + len(stage5.classify_prompt(stage5.load_evidence(con, cid))),
+    est = sum(worst_case(model, len(system) + len(stage5.classify_prompt(stage5.load_evidence(con, cid),
+                                                                     campaign.scrape.page_hints)),
                          stage5.CLASSIFY_MAX_TOKENS) for cid in todo)
     done_before = con.execute("SELECT count(*) FROM classifications").fetchone()[0]
 

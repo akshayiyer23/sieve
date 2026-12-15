@@ -30,8 +30,9 @@ from sieve.verify import Source, check_all
 
 CLASSIFY_MAX_TOKENS = 12_000         # thinking plus the answers; the budget reserves all of it
 CLASSIFY_EFFORT = "medium"
-PAGE_CHARS = 8_000                   # per page, in the prompt; the quote check uses full text
-PAGES_CHARS = 32_000                 # all pages, in the prompt
+PAGE_BUDGET = 8_000                  # page text per company in the prompt; quotes are checked on full text
+MATCH_CONTEXT = 300                  # characters kept on each side of a regex match
+GAP = "\n[...]\n"
 
 
 def rubric_questions(rubric_text: str) -> list[str]:
@@ -77,14 +78,14 @@ class Evidence:
     state: str | None
     scrape_status: str | None
     summary: str | None
-    pages: list[tuple[str, str]] = field(default_factory=list)            # (url, text)
+    pages: list[tuple[str, str, str]] = field(default_factory=list)       # (url, text, kind)
     reviews: list[tuple[str, float | None, str | None, str]] = field(default_factory=list)
     facts: list[tuple[str, str | None, str, str, str]] = field(default_factory=list)
     jobs: list[Job] = field(default_factory=list)
     hours: list[str] = field(default_factory=list)
 
     def sources(self) -> list[Source]:
-        out = [Source.of(url, "page", text) for url, text in self.pages]
+        out = [Source.of(url, "page", text) for url, text, _ in self.pages]
         out += [Source.of(url, "review", text) for url, _, _, text in self.reviews]
         out += [Source.of(url, "embed", matched) for fact, _, matched, url, found_in in self.facts
                 if found_in == "html"]
@@ -101,7 +102,7 @@ def load_evidence(con, company_id: str) -> Evidence:
     """, [company_id]).fetchone()
     ev = Evidence(company_id, *row)
     ev.pages = con.execute(
-        "SELECT url, text FROM pages WHERE company_id = ? AND coalesce(text, '') <> '' "
+        "SELECT url, text, kind FROM pages WHERE company_id = ? AND coalesce(text, '') <> '' "
         "ORDER BY kind <> 'home', url", [company_id]).fetchall()
     ev.reviews = con.execute("""
         SELECT coalesce(json_extract_string(p.raw, '$.url'),
@@ -129,7 +130,70 @@ def load_evidence(con, company_id: str) -> Evidence:
     return ev
 
 
-def classify_prompt(ev: Evidence) -> str:
+def _merge(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    out: list[tuple[int, int]] = []
+    for lo, hi in sorted(spans):
+        if out and lo <= out[-1][1] + 1:
+            out[-1] = (out[-1][0], max(out[-1][1], hi))
+        else:
+            out.append((lo, hi))
+    return out
+
+
+def _snap(text: str, lo: int, hi: int, start: int, end: int) -> tuple[int, int]:
+    """Widen [start, end) toward [lo, hi), cut at the first sentence end after lo and the last
+    one before hi, or at a word boundary when there's none."""
+    s = text.find(". ", lo, start)
+    lo = s + 2 if s != -1 else (text.find(" ", lo, start) + 1 if lo > 0 else 0)
+    e = text.rfind(". ", end, hi)
+    hi = e + 1 if e != -1 else (text.rfind(" ", end, hi) if hi < len(text) else hi)
+    return max(0, lo), max(hi, end)
+
+
+def select_excerpts(pages: list[tuple[str, str, str]], facts: list[tuple], hints: list[str],
+                    budget: int = PAGE_BUDGET) -> list[tuple[str, list[str]]]:
+    """The most relevant page text, about `budget` characters in all: first the sentences
+    around each regex match, then the start of each page, hint pages before the homepage."""
+    def rank(kind: str) -> int:
+        return hints.index(kind) if kind in hints else len(hints) + (kind != "home")
+
+    ordered = sorted(pages, key=lambda p: rank(p[2]))
+    spans: dict[str, list[tuple[int, int]]] = {url: [] for url, _, _ in ordered}
+    texts = {url: text for url, text, _ in ordered}
+
+    def used() -> int:
+        return sum(hi - lo for url in spans for lo, hi in _merge(spans[url]))
+
+    for url, _, _ in ordered:                        # 1. around regex matches
+        for _fact, _value, matched, f_url, found_in in facts:
+            if f_url != url or found_in != "text" or used() >= budget:
+                continue
+            text = texts[url]
+            at = text.find(matched)
+            if at == -1:
+                continue
+            lo, hi = max(0, at - MATCH_CONTEXT), min(len(text), at + len(matched) + MATCH_CONTEXT)
+            spans[url].append(_snap(text, lo, hi, at, at + len(matched)))
+    for i, (url, text, _) in enumerate(ordered):     # 2. the start of each page, sharing what's left
+        share = (budget - used()) // (len(ordered) - i)
+        if share <= 0:
+            break
+        def added(end: int, url=url) -> int:
+            return sum(h - lo for lo, h in _merge([*spans[url], (0, end)])) - sum(
+                h - lo for lo, h in _merge(spans[url]))
+
+        lo_end, hi_end = 0, len(text)                # the longest start that adds <= share new chars
+        while lo_end < hi_end:
+            mid = (lo_end + hi_end + 1) // 2
+            lo_end, hi_end = (mid, hi_end) if added(mid) <= share else (lo_end, mid - 1)
+        if lo_end:
+            end = _snap(text, 0, lo_end, 0, 0)[1] if lo_end < len(text) else lo_end
+            spans[url].append((0, end))
+    return [(url, [texts[url][lo:hi].strip() for lo, hi in _merge(spans[url]) if texts[url][lo:hi].strip()])
+            for url, _, _ in ordered if spans[url]]
+
+
+def classify_prompt(ev: Evidence, hints: list[str] | None = None) -> str:
     lines = [f"Company: {ev.name}",
              f"Google Maps: category {ev.category or 'none'}; rating {ev.rating} from "
              f"{ev.review_count or 0} reviews; {ev.city or '?'}, {ev.state or '?'}"]
@@ -151,14 +215,10 @@ def classify_prompt(ev: Evidence) -> str:
         lines += ["", "Embeds found in page HTML (quotable: quote the embed URL exactly):"]
         lines += [f"- {fact} ({value}): {matched} on {url}" for fact, value, matched, url, _ in embeds]
 
-    lines.append("")
-    used = 0
-    for url, text in ev.pages:
-        chunk = text[:min(PAGE_CHARS, PAGES_CHARS - used)]
-        if not chunk:
-            break
-        used += len(chunk)
-        lines += [f'<page url="{url}">', chunk, "</page>"]
+    lines += ["", "Page text below is excerpted to the most relevant parts. [...] marks a gap: never "
+              "quote across it."]
+    for url, excerpts in select_excerpts(ev.pages, ev.facts, hints or []):
+        lines += [f'<page url="{url}">', GAP.join(excerpts), "</page>"]
     if not ev.pages:
         lines.append("(no pages were read)")
     lines.append("")
@@ -204,7 +264,7 @@ async def classify_pending(con, run_id: str, company_ids: list[str], campaign: C
 
     async def one(company_id: str) -> None:
         nonlocal done
-        prompt = classify_prompt(load_evidence(con, company_id))
+        prompt = classify_prompt(load_evidence(con, company_id), campaign.scrape.page_hints)
         async with sem:
             if stop.is_set():
                 return

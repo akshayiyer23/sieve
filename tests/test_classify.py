@@ -17,6 +17,7 @@ from sieve.classify import (
     pending_classifications,
     rubric_questions,
     score_all,
+    select_excerpts,
 )
 from sieve.config import Conflict, load_campaign
 from sieve.llm import Budget, Completion
@@ -415,3 +416,36 @@ def test_rubric_change_reclassifies_and_stale_answers_are_never_scored(con):
     assert done == 2 and len(fake.prompts) == 2
     assert con.execute("SELECT count(*) FROM classifications").fetchone()[0] == 2   # replaced, not added
     assert score_all(con, changed, TODAY)["scored"] == 2
+
+
+# --- the classify input trim -------------------------------------------------------------------
+
+def _filler(n_sentences: int, word: str) -> str:
+    return " ".join(f"This is {word} sentence number {i} about nothing in particular." for i in range(n_sentences))
+
+
+def test_excerpts_keep_match_sentences_and_respect_the_budget():
+    home_text = _filler(200, "home") + " Hours 8:00am-4:30pm Weekdays. 24/7 Emergency Service Available. " + \
+        _filler(200, "later")
+    about_text = "About us. " + _filler(100, "about")
+    pages = [(HOME, home_text, "home"), ("https://example-comfort.example/about", about_text, "about")]
+    facts = [("has_24_7", None, "24/7 Emergency Service Available", HOME, "text")]
+    out = select_excerpts(pages, facts, ["services", "about", "contact"], budget=2_000)
+    total = sum(len(e) for _, es in out for e in es)
+    assert 1_500 <= total <= 2_000
+    assert [u for u, _ in out] == ["https://example-comfort.example/about", HOME]   # hint page first
+    home = dict(out)[HOME]
+    assert any("Hours 8:00am-4:30pm Weekdays. 24/7 Emergency Service Available." in e for e in home)
+    assert all(e in home_text for e in home)                     # excerpts are verbatim
+    assert dict(out)["https://example-comfort.example/about"][0].startswith("About us.")
+
+
+def test_short_pages_are_sent_whole():
+    pages = [(HOME, "We keep your home comfortable all year.", "home")]
+    assert select_excerpts(pages, [], [], budget=8_000) == [(HOME, ["We keep your home comfortable all year."])]
+
+
+def test_prompt_marks_gaps(con):
+    prompt = classify_prompt(load_evidence(con, "example-comfort.example"), ["contact"])
+    assert "[...] marks a gap: never quote across it." in prompt
+    assert prompt.index(f'<page url="{CONTACT}">') < prompt.index(f'<page url="{HOME}">')
