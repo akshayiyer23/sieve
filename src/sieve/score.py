@@ -119,6 +119,24 @@ def _data_signal(name: str, facts: Facts, campaign: Campaign, today: datetime) -
     return None
 
 
+def settle_conflicts(campaign: Campaign, checked: list[Checked]) -> list[Checked]:
+    """Settle conflicts that have a `settle` rule: when every `if_yes` answer is yes and the
+    `settle` question's quote doesn't match `review_if_quote_matches`, that answer becomes
+    "no" (with a note in its reason). Conflicts left standing are flagged by `score`."""
+    by_q = {c.question: c for c in checked}
+    for conflict in campaign.points.conflicts:
+        if not conflict.settle or not all(by_q.get(q) and by_q[q].answer == "yes" for q in conflict.if_yes):
+            continue
+        target = by_q[conflict.settle]
+        pattern = conflict.review_if_quote_matches
+        if pattern and target.quote and re.search(pattern, target.quote, re.IGNORECASE):
+            continue
+        target.answer = "no"
+        target.reason = (f"{target.reason or ''} [settled by code: {conflict.reason}; the quote doesn't say "
+                         "calls are answered, so the listed hours win]").strip()
+    return checked
+
+
 def score(campaign: Campaign, facts: Facts, checked: list[Checked], today: datetime) -> Result:
     pts = campaign.points
     answers = {c.question: c.answer for c in checked}
@@ -154,15 +172,23 @@ def score(campaign: Campaign, facts: Facts, checked: list[Checked], today: datet
             fit += points
             parts.append(f"{label} +{points}")
             signals.append(name)
+    labels_earned = {name: earned(name) for name in pts.timing if name != "cap"}
+    shadowed: dict[str, str] = {}             # signal -> the signal in its exclusive group that counts
+    for group in pts.exclusive:
+        first = next((g for g in group if labels_earned.get(g)), None)
+        shadowed.update({g: first for g in group if first and g != first and labels_earned.get(g)})
     timing_raw = 0
     for name, points in pts.timing.items():
         if name == "cap":
             continue
-        label = earned(name)
+        label = labels_earned[name]
         if not label:
             continue
         if name in zeroed:
             parts.append(f"{label} +0 (needs review)")
+            continue
+        if name in shadowed:
+            parts.append(f"{label} +0 (counted once, with {labels.get(shadowed[name], shadowed[name])})")
             continue
         timing_raw += points
         parts.append(f"{label} +{points}")

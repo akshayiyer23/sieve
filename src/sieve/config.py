@@ -81,6 +81,11 @@ class Conflict(_Strict):
     if_yes: list[str] = Field(min_length=2)
     zero: str
     reason: str
+    # Optional settling: if `settle` is set, the conflict is settled instead of flagged unless
+    # that question's quote matches `review_if_quote_matches`. Settling sets `settle` to "no",
+    # so `zero` keeps its points and the row doesn't need review.
+    settle: str | None = None
+    review_if_quote_matches: str | None = None
 
 
 class Points(_Strict):
@@ -92,6 +97,9 @@ class Points(_Strict):
     answers: dict[str, str] = {}
     labels: dict[str, str] = {}              # signal -> text in the score breakdown
     conflicts: list[Conflict] = []
+    # Groups of signals that measure the same thing: only the first one earned (in the order
+    # listed) scores, so one piece of evidence isn't counted twice.
+    exclusive: list[list[str]] = []
     # question -> regex a yes quote from a page must match (case-insensitive), so the quote is
     # the evidence the rubric asks for. Review quotes are exempt.
     quote_patterns: dict[str, str] = {}

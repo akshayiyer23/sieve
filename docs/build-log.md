@@ -557,3 +557,45 @@ The Anthropic spend limit was raised, and `sieve score` classified the 71 pendin
 - **Open (not decided):** the target of 25 at 65 or more isn't met. Possible levers are a
   lower threshold, more towns or search terms in sourcing, a working hiring signal, or a
   different points table. That's a decision for the campaign owner.
+
+## 2026-12-15: threshold 60, settled contradictions, stages 6-8
+
+Decisions applied:
+- `score_threshold` is now 60 and `target_count` 20.
+- **Settling the contradiction:** when the site lists early hours and its only 24/7 claim
+  doesn't say calls are answered ("24/7 emergency response", "on call 24/7", "Open 24
+  hours"), code settles it. `phone_answered_24_7` becomes no and the gap keeps its points.
+  A row is flagged only when the quote says calls or phones are answered. All 3 flagged rows
+  settled this way, and needs_review is now 0.
+- **No double-counting, enforced in code:** one of the settled companies also has the
+  answering-service signal, and its gap evidence is a review saying the answering service
+  stopped taking calls at 4:30. New `points.exclusive` groups let only the first signal
+  earned in a group score, here `[uses_human_answering_service, after_hours_gap]`. That
+  company is 65, not 80.
+- **Result:** 20 companies at 60 or more.
+
+Stages built:
+- **Stage 6 (`sieve cut`):** the `cut_list` table ranks every scored company and marks the
+  kept ones. 20 kept.
+- **Stage 7 (`sieve enrich`):**
+  - Apollo people search (0 credits), then people match for one person per company.
+  - Every response is cached by provider + endpoint + sha256 of the normalized inputs.
+  - The credit cap is checked before each match. A 429 is retried once after `retry-after`.
+  - `enrich_company` refuses any company not kept by stage 6, and two tests prove no request
+    reaches Apollo in that case (hard rule 1).
+  - The API facts were checked on docs.apollo.io: query-string parameters, and credits
+    charged only when match returns data.
+- **Stage 8 (`sieve export`):**
+  - Haiku writes one first line from the strongest verified signal. Code checks the length,
+    hype words, and no 4-word run copied from a review quote.
+  - A rejected line is retried once with the line and the problem shown.
+  - Writes `leads.csv` and `report.md` to `out/` (gitignored).
+
+### 1. First lines kept landing at 21 words
+- **What:** 3 of 20 lines failed twice at 21 words. The model stayed close to the 20-word
+  example line.
+- **Fix:** The prompt asks for at most 18 words while code still enforces 20. The retry shows
+  the rejected line. All 20 lines now pass.
+- **Observation:** 12 of the 20 lines are near-identical variations of the review example
+  ("Noticed a few reviews mention calls going unreturned…"). They follow the tone rule but
+  read like a template.

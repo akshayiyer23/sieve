@@ -19,12 +19,23 @@ from rich.console import Console
 from rich.table import Table
 
 from sieve import classify as stage5
+from sieve import cut as stage6
 from sieve import db
+from sieve import enrich as stage7
+from sieve import export as stage8
 from sieve import filter as stage4
 from sieve.apify import ApifyClient, ApifyError
 from sieve.config import ROOT, Campaign, ConfigError, load_campaign
 from sieve.evaluate import blind_sample, write_blind
 from sieve.llm import SUMMARY_MAX_TOKENS, AnthropicParser, AnthropicSummarizer, Budget, worst_case
+from sieve.personalize import (
+    FIRST_LINE_MAX_TOKENS,
+    FIRST_LINE_SYSTEM,
+    FirstLine,
+    first_line_prompt,
+    write_first_lines,
+)
+from sieve.report import build_report
 from sieve.score import check_signals
 from sieve.scrape import (
     SUMMARY_MAX_CHARS,
@@ -472,19 +483,129 @@ def score(
 @app.command()
 def cut(campaign: str = CAMPAIGN, pilot: bool = PILOT) -> None:
     """Stage 6: keep the top target_count at or above score_threshold."""
-    _not_built("cut")
+    cfg = _load(campaign, pilot)
+    con = db.connect(db.db_path(cfg.name, pilot))
+    try:
+        run_id = db.start_run(con, "cut", cfg.name, pilot, 0.0)
+        counts = stage6.cut(con, cfg)
+        db.finish_run(con, run_id, "success", counts, 0.0)
+        console.print(f"Scored {counts['scored']}; {counts['at_threshold']} at or above {cfg.score_threshold}; "
+                      f"[bold]kept {counts['kept']}[/bold] (target_count {cfg.target_count}).")
+    finally:
+        con.close()
+
+
+async def _enrich(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool) -> None:
+    todo = stage7.pending(con)
+    kept = len(stage6.kept_ids(con))
+    if not kept:
+        console.print("[red]Nothing kept yet. Run `sieve cut` first.[/red]")
+        raise typer.Exit(code=1)
+    cap = campaign.limits.max_apollo_credits_per_run
+    spent = stage7.credits_spent(con)
+    table = Table(title="Planned Apollo calls")
+    table.add_column("Step")
+    table.add_column("Calls")
+    table.add_column("Credits (upper bound)", justify="right")
+    table.add_row("People search (by domain, titles)", f"{len(todo)}", "0")
+    table.add_row("People match (1 person per company)", f"up to {len(todo)}", f"{len(todo)}")
+    console.print(table)
+    console.print(f"[bold]At most {len(todo)} credits[/bold]; cap {cap}, {spent:g} already spent, "
+                  f"{kept - len(todo)} kept companies already enriched. Credits are charged only when "
+                  "Apollo returns data; cached responses cost nothing.")
+    if spent + len(todo) > cap:
+        console.print("[yellow]The upper bound is over the cap; the run stops before it.[/yellow]")
+    if dry_run:
+        console.print("Dry run: nothing was called.")
+        return
+    key = os.environ.get("APOLLO_API_KEY") or None
+    if not key:
+        console.print("[red]APOLLO_API_KEY is not set in .env.[/red]")
+        raise typer.Exit(code=2)
+    if todo and not yes and not typer.confirm(f"Enrich {len(todo)} kept companies, at most {len(todo)} credits?"):
+        console.print("Stopped. Nothing was called.")
+        raise typer.Exit(code=1)
+    run_id = db.start_run(con, "enrich", campaign.name, pilot, 0.0)
+    try:
+        async with httpx.AsyncClient() as http:
+            counts, errors = await stage7.enrich_pending(con, run_id, stage7.ApolloClient(http, key), campaign, cap)
+        counts.update(stage7.avoided(con))
+        db.finish_run(con, run_id, "partial" if errors else "success", counts, 0.0, "\n".join(errors) or None)
+    except BaseException as e:
+        db.finish_run(con, run_id, "failed", {}, 0.0, repr(e))
+        raise
+    result = Table(title="Enrich")
+    result.add_column("Step")
+    result.add_column("Count", justify="right")
+    for k in ("enriched", "verified", "unverified_email", "no_email", "no_person", "credits",
+              "scored_not_enriched", "sourced_not_enriched"):
+        result.add_row(k.replace("_", " "), f"{counts[k]:g}" if isinstance(counts[k], float) else str(counts[k]))
+    console.print(result)
+    for err in errors:
+        console.print(f"[red]{err}[/red]")
 
 
 @app.command()
 def enrich(campaign: str = CAMPAIGN, pilot: bool = PILOT, dry_run: bool = DRY_RUN, yes: bool = YES) -> None:
-    """Stage 7: find one contact and a verified email, for kept companies only."""
-    _not_built("enrich")
+    """Stage 7: find one contact and an email, for kept companies only."""
+    cfg = _load(campaign, pilot)
+    con = db.connect(db.db_path(cfg.name, pilot))
+    try:
+        asyncio.run(_enrich(cfg, con, pilot, dry_run, yes))
+    finally:
+        con.close()
+
+
+async def _export(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool) -> None:
+    leads = stage8.kept_leads(con, campaign)
+    if not leads:
+        console.print("[red]Nothing kept yet. Run `sieve cut` first.[/red]")
+        raise typer.Exit(code=1)
+    done = {r[0] for r in con.execute("SELECT company_id FROM first_lines WHERE line <> ''").fetchall()}
+    todo = [(ld.company_id, ld.name, ld.city, ld.signal) for ld in leads if ld.signal and ld.company_id not in done]
+    model = campaign.models.personalize
+    cap = _claude_left(con, campaign)
+    est = sum(2 * worst_case(model, len(FIRST_LINE_SYSTEM) + len(first_line_prompt(n, c, sig)), FIRST_LINE_MAX_TOKENS)
+              for _, n, c, sig in todo)
+    console.print(f"First lines: {len(todo)} x {model} (up to 2 tries each), at most ${est:.4f}; "
+                  f"{len(done)} already written.")
+    if dry_run:
+        console.print("Dry run: nothing was called.")
+        return
+    key = os.environ.get("ANTHROPIC_API_KEY") or None
+    errors: list[str] = []
+    if todo and key:
+        if not yes and not typer.confirm(f"Write {len(todo)} first lines, at most ${est:.4f}?"):
+            raise typer.Exit(code=1)
+        run_id = db.start_run(con, "export", campaign.name, pilot, est)
+        budget = Budget(cap)
+        writer = AnthropicParser(model, key, FirstLine, FIRST_LINE_MAX_TOKENS, thinking={"type": "disabled"})
+        try:
+            written, errors = await write_first_lines(con, run_id, todo, model, writer, budget)
+            db.finish_run(con, run_id, "partial" if errors else "success", {"first_lines": written},
+                          budget.spent_usd, "\n".join(errors) or None)
+        finally:
+            await writer.aclose()
+        console.print(f"Claude spent: ${budget.spent_usd:.4f}")
+    elif todo:
+        console.print("[yellow]ANTHROPIC_API_KEY is not set: first lines left empty.[/yellow]")
+    out_dir = ROOT / campaign.output.dir
+    stage8.write_leads(stage8.kept_leads(con, campaign), out_dir / "leads.csv")
+    (out_dir / "report.md").write_text(build_report(con, campaign))
+    console.print(f"Wrote {(out_dir / 'leads.csv').relative_to(ROOT)} and {(out_dir / 'report.md').relative_to(ROOT)}.")
+    for err in errors:
+        console.print(f"[red]{err}[/red]")
 
 
 @app.command()
 def export(campaign: str = CAMPAIGN, pilot: bool = PILOT, dry_run: bool = DRY_RUN, yes: bool = YES) -> None:
-    """Stage 8: write first lines, the sequencer CSV and the optional Google Sheet."""
-    _not_built("export")
+    """Stage 8: write first lines, leads.csv and report.md for the kept companies."""
+    cfg = _load(campaign, pilot)
+    con = db.connect(db.db_path(cfg.name, pilot))
+    try:
+        asyncio.run(_export(cfg, con, pilot, dry_run, yes))
+    finally:
+        con.close()
 
 
 @app.command()
@@ -526,6 +647,14 @@ def eval_(
 
 
 @app.command()
-def report(campaign: str = CAMPAIGN) -> None:
+def report(campaign: str = CAMPAIGN, pilot: bool = PILOT) -> None:
     """Write report.md: funnel, enrichments avoided, dropped quotes, cost per qualified."""
-    _not_built("report")
+    cfg = _load(campaign, pilot)
+    con = db.connect(db.db_path(cfg.name, pilot))
+    try:
+        path = ROOT / cfg.output.dir / "report.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(build_report(con, cfg))
+        console.print(f"Wrote {path.relative_to(ROOT)}.")
+    finally:
+        con.close()

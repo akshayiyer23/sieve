@@ -158,8 +158,8 @@ Keys only ever come from `.env`.
 
 ## Known gaps
 
-- Stages 1-5 are built (source, dedup, scrape + summary, cheap filter, classify + quote
-  check + score). Stages 6-8 and eval are not yet.
+- Stages 1-8 are built. `sieve eval` (comparing hand labels to bands) is not yet; `sieve
+  labels` writes the blind sheet to label.
 - Phone-only companies (no website) are dropped because we can't scrape or enrich them.
 - Websites that block non-browser clients, or that render their text with JavaScript, give
   thin evidence and low confidence. sieve doesn't run a browser.

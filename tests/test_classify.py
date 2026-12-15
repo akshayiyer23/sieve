@@ -21,7 +21,7 @@ from sieve.classify import (
 )
 from sieve.config import Conflict, load_campaign
 from sieve.llm import Budget, Completion
-from sieve.score import Facts, Job, check_signals, confidence, recent_jobs, score
+from sieve.score import Facts, Job, check_signals, confidence, recent_jobs, score, settle_conflicts
 from sieve.verify import Checked, Source, check_all, check_answer, normalize
 
 TODAY = datetime(2026, 12, 14)
@@ -232,6 +232,17 @@ def test_human_answering_service_is_a_timing_signal_not_a_disqualifier():
                            "pays for an answering service +15 = 55")
 
 
+def test_answering_service_and_gap_are_counted_once():
+    camp = hvac_campaign()
+    camp.points.exclusive = [["uses_human_answering_service", "after_hours_gap"]]
+    r = score(camp, facts(), checked(residential_hvac="yes", uses_human_answering_service="yes",
+                                     after_hours_gap="yes", true_online_booking="yes"), TODAY)
+    assert r.timing == 15 and "after_hours_gap" not in r.signals
+    assert "after-hours gap +0 (counted once, with pays for an answering service)" in r.breakdown
+    alone = score(camp, facts(), checked(after_hours_gap="yes", true_online_booking="yes"), TODAY)
+    assert "after_hours_gap" in alone.signals
+
+
 def test_ai_receptionist_disqualifies_even_with_a_human_service():
     r = score(hvac_campaign(), facts(), checked(uses_ai_receptionist="yes", uses_human_answering_service="yes"),
               TODAY)
@@ -271,6 +282,38 @@ def test_contradiction_zeroes_after_hours_gap_and_needs_review():
     assert "after_hours_gap" not in r.signals and r.timing == 0
     assert "after-hours gap +0 (needs review)" in r.breakdown
     assert r.needs_review and r.review_reasons == ["contradiction: 24/7 answered vs after-hours gap"]
+
+
+SETTLING = Conflict(if_yes=["phone_answered_24_7", "after_hours_gap"], zero="after_hours_gap",
+                    reason="contradiction: 24/7 answered vs after-hours gap", settle="phone_answered_24_7",
+                    review_if_quote_matches=r"\banswer|\bpick(s|ed)?\s+up\b|live (person|operator|agent|voice)"
+                                            r"|dispatcher|receptionist|\bphones?\b")
+
+
+def contradiction(phone_quote):
+    camp = hvac_campaign()
+    camp.points.conflicts = [SETTLING]
+    ch = checked(residential_hvac="yes", phone_answered_24_7="yes", after_hours_gap="yes", true_online_booking="yes")
+    next(c for c in ch if c.question == "phone_answered_24_7").quote = phone_quote
+    ch = settle_conflicts(camp, ch)
+    return score(camp, facts(), ch, TODAY), {c.question: c for c in ch}
+
+
+@pytest.mark.parametrize("quote", ["4 Sons Mechanical Inc. provides 24/7 emergency response.",
+                                   "We are on call 24/7 to serve our customers in their time of need.",
+                                   "Open 24 hours, 7 days a week."])
+def test_early_hours_win_over_a_general_24_7_line(quote):
+    r, by_q = contradiction(quote)
+    assert "after_hours_gap" in r.signals and not r.needs_review
+    assert by_q["phone_answered_24_7"].answer == "no" and "settled by code" in by_q["phone_answered_24_7"].reason
+
+
+@pytest.mark.parametrize("quote", ["Our phones are answered 24/7 by a live person.",
+                                   "A dispatcher is available around the clock."])
+def test_explicit_24_7_answering_still_needs_review(quote):
+    r, by_q = contradiction(quote)
+    assert "after_hours_gap" not in r.signals and r.needs_review
+    assert by_q["phone_answered_24_7"].answer == "yes"
 
 
 def test_no_contradiction_when_only_one_is_yes():

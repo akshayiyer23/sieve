@@ -187,6 +187,53 @@ CREATE TABLE IF NOT EXISTS scores (
     scored_at TIMESTAMP NOT NULL
 );
 
+-- Stage 6. Every scored company with its rank; only kept rows may be enriched.
+CREATE TABLE IF NOT EXISTS cut_list (
+    company_id VARCHAR PRIMARY KEY,
+    rank INTEGER NOT NULL,
+    score INTEGER NOT NULL,
+    kept BOOLEAN NOT NULL,
+    reason VARCHAR NOT NULL,
+    cut_at TIMESTAMP NOT NULL
+);
+
+-- Stage 7. Every provider response, keyed by provider + endpoint + sha256 of normalized inputs.
+CREATE TABLE IF NOT EXISTS api_cache (
+    key VARCHAR PRIMARY KEY,
+    provider VARCHAR NOT NULL,
+    endpoint VARCHAR NOT NULL,
+    request JSON NOT NULL,
+    response JSON NOT NULL,
+    created_at TIMESTAMP NOT NULL
+);
+
+-- Stage 7. One contact per kept company.
+CREATE TABLE IF NOT EXISTS contacts (
+    company_id VARCHAR PRIMARY KEY,
+    status VARCHAR NOT NULL,          -- verified | unverified_email | no_email | no_person | error
+    apollo_person_id VARCHAR,
+    first_name VARCHAR,
+    last_name VARCHAR,
+    title VARCHAR,
+    email VARCHAR,
+    email_status VARCHAR,             -- as Apollo returns it; only "verified" counts as verified
+    match_confidence VARCHAR,
+    credits DOUBLE NOT NULL,          -- credits this company cost (0 when served from cache)
+    run_id VARCHAR NOT NULL,
+    enriched_at TIMESTAMP NOT NULL
+);
+
+-- Stage 8. One first line per kept company.
+CREATE TABLE IF NOT EXISTS first_lines (
+    company_id VARCHAR PRIMARY KEY,
+    signal VARCHAR,
+    line VARCHAR,                     -- empty if every attempt failed the code checks
+    problem VARCHAR,                  -- why the last attempt was rejected, if it was
+    model VARCHAR,
+    usd DOUBLE,
+    written_at TIMESTAMP NOT NULL
+);
+
 -- Derived by dedup from places_raw + jobs. Rebuilt on every source run.
 CREATE TABLE IF NOT EXISTS companies (
     company_id VARCHAR PRIMARY KEY,

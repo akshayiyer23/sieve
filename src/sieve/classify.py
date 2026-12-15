@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, create_model
 from sieve import db
 from sieve.config import Campaign
 from sieve.llm import Budget, Completion, worst_case
-from sieve.score import Facts, Job, check_signals, confidence, score
+from sieve.score import Facts, Job, check_signals, confidence, score, settle_conflicts
 from sieve.spend import CapExceeded
 from sieve.verify import Source, check_all
 
@@ -326,6 +326,7 @@ def score_all(con, campaign: Campaign, today: datetime | None = None) -> dict:
     for company_id, answers_json in rows:
         ev = load_evidence(con, company_id)
         checked = check_all(json.loads(answers_json), questions, ev.sources(), campaign.points.quote_patterns)
+        checked = settle_conflicts(campaign, checked)
         result = score(campaign, ev.facts_for_score(), checked, today)
         level, detail = confidence(ev.scrape_status, len(ev.pages), len(ev.reviews), checked)
         dropped = sum(c.dropped is not None for c in checked)

@@ -129,6 +129,10 @@ This is the same approach as tripwire: the model classifies text, plain code com
      - `uses_ai_receptionist` is a disqualifier. `uses_human_answering_service` (+15) is a
        timing signal: the company already pays for call coverage, a replacement opportunity.
        When it's unclear whether people or AI answer, the answer is the human one.
+     - **Settling (code):** when both are yes and the `phone_answered_24_7` quote doesn't say
+       calls or phones are answered (`review_if_quote_matches`), the listed early hours win:
+       phone becomes `no` and the gap keeps its points, with no review flag.
+     - `points.exclusive`: `[uses_human_answering_service, after_hours_gap]` scores once.
      - **Contradiction rule:** if `phone_answered_24_7` = yes AND `after_hours_gap` = yes,
        code gives 0 for `after_hours_gap` and sets `needs_review = true` with the reason
        "contradiction: 24/7 answered vs after-hours gap". The report counts `needs_review` rows.
@@ -257,7 +261,13 @@ Every command takes `--pilot`.
     `q_organization_domains_list[]`, `person_titles[]`, `person_seniorities[]`.
   - `POST /api/v1/people/match`: 1 credit per email, more for a phone, so keep
     `reveal_phone_number=false`. The response has `person.email` and `person.email_status`.
-  - Rate limits: **VERIFY**.
+  - Both endpoints take their parameters in the query string (checked 2026-12-15). Search
+    returns `people[]` with `id`, `first_name`, `last_name_obfuscated`, `title`, `has_email`.
+    Match by `id`; it charges 1 credit for email or demographics and 0 when
+    `match_confidence` is "none". `email_status` values aren't documented; only "verified"
+    counts as verified.
+  - Rate limits: free plan 50/min, 200/hour, 600/day per endpoint group; paid plans higher.
+    429 with `retry-after`.
 
 ## Definition of done (same bar as tripwire and doorman)
 
@@ -297,4 +307,8 @@ uv run sieve source --campaign example --pilot             # asks before any pai
 uv run sieve scrape --campaign example --pilot             # read sites (free) + summaries
 uv run sieve filter --campaign example --pilot --show      # rules, then the model if needed
 uv run sieve score --campaign example --pilot --show       # classify, quote check, score
+uv run sieve cut --campaign example --pilot                # keep the top target_count at the threshold
+uv run sieve enrich --campaign example --pilot --dry-run   # Apollo plan and credits, calls nothing
+uv run sieve export --campaign example --pilot             # first lines, leads.csv, report.md
+uv run sieve labels --campaign example --pilot             # blind 50-company label sheet
 ```
