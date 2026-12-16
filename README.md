@@ -4,6 +4,8 @@
 
 <h3>Score every company against your ICP before you pay to enrich it.</h3>
 
+<p><b>Live site: <a href="https://sieve-dun.vercel.app">sieve-dun.vercel.app</a></b></p>
+
 <p>sieve pulls every company in your target area, reads their websites and reviews, and scores
 each one from facts it can quote.<br>Only the companies that qualify get enriched, so you pay for
 contacts you will actually email.</p>

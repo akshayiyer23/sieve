@@ -325,6 +325,13 @@ Every command takes `--pilot`.
   6. Stage 8.
   7. eval.
 
+## Site
+
+`site/` is the landing page (Next.js, from the MIT ChatDeck template by ShadcnDeck; credit in
+`site/LICENSE` and the footer), deployed to Vercel at https://sieve-dun.vercel.app from `site/`.
+Numbers on it come from `docs/results.md`. Website quotes are word for word; review evidence is
+paraphrased and labeled, never the review's text. Run the privacy grep on `site/` before deploying.
+
 ## Commands
 
 ```bash

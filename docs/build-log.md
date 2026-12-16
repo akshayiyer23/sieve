@@ -749,3 +749,25 @@ Stages built:
   verified email -> `email`, website email -> `email (verify first)`, phone only -> `call`,
   not kept -> `skip`. leads.csv holds kept companies only, so `skip` never appears in it.
 - **Re-run export** (0 model calls, $0): 6 email, 5 email (verify first), 9 call.
+
+## 2026-12-16: landing page (site/), deployed to Vercel
+
+- **What:** `site/` is a landing page built on the ChatDeck template by ShadcnDeck (Next.js,
+  shadcn/ui, MIT). The design, components, animations and dark mode are the template's; only
+  the content changed. The Team section is removed. Live at https://sieve-dun.vercel.app.
+- **Content:** hero, "Built with" as plain text (no logos), a video placeholder for a Loom
+  embed, 6 features, "What sieve found", "What a run costs" from `docs/results.md` (the repeat
+  cost labeled as an estimate), "How to use it" with the real CLI commands and an excerpt of the
+  example campaign and rubric, a 5-question FAQ, and a footer crediting the template.
+- **What broke:**
+  - The template has no LICENSE file; its README says MIT. `site/LICENSE` reproduces the MIT
+    text with that note and the credit.
+  - Headless Chrome screenshots caught the scroll animations half-run, and the page's
+    `min-h-screen` pushed the footer out of a tall window. Screenshots now come from a script
+    that scrolls the page at a normal viewport, then takes a full-page shot.
+  - Long commands overflowed their boxes on a 390px screen; code blocks now wrap.
+- **Privacy:** the evidence section first used word-for-word review quotes. A quote copied
+  exactly can be searched back to the shop, so review evidence is now a short paraphrase
+  labeled "(paraphrased from a Google review)". Website quotes (office hours) stay word for
+  word. Checks before deploy: the privacy grep on `site/`, every company name and domain in the
+  campaign database, and every 6-word run of all 2,697 stored reviews; none appear on the site.
