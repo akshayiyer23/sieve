@@ -169,6 +169,11 @@ This is the same approach as tripwire: the model classifies text, plain code com
 8. **Personalize + output** (`sieve export`, `sieve report`).
    - A cheap model writes one first line per company from its strongest verified signal (max
      20 words, no hype).
+   - Review-based lines (e.g. missed calls) read like a template in a sequence, so each gets its
+     own sentence structure (`STRUCTURES`, in turn) and must use one company detail (town,
+     a service, years in business) that code finds in the town or stage 3 summary and in the
+     line. No two such lines may open with the same three words. `--rewrite <signal>` writes
+     one signal's lines again.
    - Outputs: an Instantly-ready CSV, an optional Google Sheet, and `report.md`. The report
      covers the funnel (including stage 4 decided by rules vs model), enrichments avoided,
      dropped quotes, `needs_review` rows, total cost and cost per qualified company.
@@ -310,5 +315,6 @@ uv run sieve score --campaign example --pilot --show       # classify, quote che
 uv run sieve cut --campaign example --pilot                # keep the top target_count at the threshold
 uv run sieve enrich --campaign example --pilot --dry-run   # Apollo plan and credits, calls nothing
 uv run sieve export --campaign example --pilot             # first lines, leads.csv, report.md
+uv run sieve export --campaign example --rewrite missed_call_reviews   # redo one signal's lines
 uv run sieve labels --campaign example --pilot             # blind 50-company label sheet
 ```

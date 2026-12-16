@@ -599,3 +599,49 @@ Stages built:
 - **Observation:** 12 of the 20 lines are near-identical variations of the review example
   ("Noticed a few reviews mention calls going unreturned…"). They follow the tone rule but
   read like a template.
+
+## 2026-12-15: varied first lines, Apollo run, final funnel
+
+### 1. Review-based first lines read like one template
+- **What:** 12 of the 20 lines came from the missed-call reviews signal, and all 12 were close
+  copies of the example sentence in the prompt.
+- **Fix:**
+  - Each review-based line now gets its own structure from a list of 12, handed out in turn.
+  - The model must use one company detail (town, a service, years in business) and return it
+    in a `detail` field.
+  - Code checks that the detail appears in the company's town or stage 3 summary, and that its
+    words appear in the line.
+  - No two of these lines may open with the same three words. They get two retries instead of
+    one.
+  - `sieve export --rewrite missed_call_reviews` cleared and rewrote just those 12.
+- **Result:** all 12 passed, at $0.0023. By what the lines mention:
+  - a town in 9;
+  - a service in 2 (PTAC service, HVAC installations);
+  - years in business in 1 ("nearly 28 years").
+- 3 of the 12 still open with "Saw".
+
+### 2. Apollo run (measured)
+- **Plan:** 20 searches at 0 credits, up to 20 matches, cap 60. Dry run shown first.
+- **Spent:** 9 credits. Matches that returned a person were charged 1 credit each, whether or
+  not the email was available.
+- **Hit rate across the 20 kept companies:**
+
+| Result | Companies |
+|---|---|
+| Verified email | 6 |
+| Person found, email "unavailable" | 3 |
+| No matching person in Apollo | 11 |
+
+- **What it shows:** the search found nobody with an owner, president, founder, CEO, GM or
+  operations manager title at 11 of the 20 domains. Small HVAC shops are thin in Apollo.
+  Apollo has no record at all, under those titles, for over half of them.
+- **Enrichments avoided:** 90 scored companies and 284 sourced companies were never sent to
+  Apollo.
+
+### 3. Final funnel and cost
+- 310 sourced → 304 after dedup → 190 with a website → 176 read → 110 passed the filter → 110
+  scored → 20 at 60+ → 20 kept → 9 contacts → 6 verified emails.
+- Cost: Apify $3.5529 + Claude $5.3101 = $8.8630, plus 9 Apollo credits.
+  - $0.443 per kept company.
+  - $1.477 per verified email.
+- The report now shows cost per verified email next to cost per kept company.

@@ -33,6 +33,7 @@ from sieve.personalize import (
     FIRST_LINE_SYSTEM,
     FirstLine,
     first_line_prompt,
+    opener,
     write_first_lines,
 )
 from sieve.report import build_report
@@ -556,19 +557,23 @@ def enrich(campaign: str = CAMPAIGN, pilot: bool = PILOT, dry_run: bool = DRY_RU
         con.close()
 
 
-async def _export(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool) -> None:
+async def _export(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool, rewrite: str | None) -> None:
     leads = stage8.kept_leads(con, campaign)
     if not leads:
         console.print("[red]Nothing kept yet. Run `sieve cut` first.[/red]")
         raise typer.Exit(code=1)
-    done = {r[0] for r in con.execute("SELECT company_id FROM first_lines WHERE line <> ''").fetchall()}
-    todo = [(ld.company_id, ld.name, ld.city, ld.signal) for ld in leads if ld.signal and ld.company_id not in done]
+    redo = {ld.company_id for ld in leads if rewrite and ld.signal and ld.signal.name == rewrite}
+    done = {r[0] for r in con.execute("SELECT company_id FROM first_lines WHERE line <> ''").fetchall()} - redo
+    todo = [(ld.company_id, ld.name, ld.city, ld.signal, ld.summary or "")
+            for ld in leads if ld.signal and ld.company_id not in done]
+    openers = {opener(ld.first_line) for ld in leads if ld.first_line and ld.company_id in done}
     model = campaign.models.personalize
     cap = _claude_left(con, campaign)
-    est = sum(2 * worst_case(model, len(FIRST_LINE_SYSTEM) + len(first_line_prompt(n, c, sig)), FIRST_LINE_MAX_TOKENS)
-              for _, n, c, sig in todo)
-    console.print(f"First lines: {len(todo)} x {model} (up to 2 tries each), at most ${est:.4f}; "
-                  f"{len(done)} already written.")
+    est = sum(3 * worst_case(model, len(FIRST_LINE_SYSTEM) + len(first_line_prompt(n, c, sig, details=d)) + 400,
+                             FIRST_LINE_MAX_TOKENS)
+              for _, n, c, sig, d in todo)
+    console.print(f"First lines: {len(todo)} x {model} (up to 3 tries each), at most ${est:.4f}; "
+                  f"{len(done)} already written" + (f", {len(redo)} {rewrite} lines rewritten." if rewrite else "."))
     if dry_run:
         console.print("Dry run: nothing was called.")
         return
@@ -581,7 +586,7 @@ async def _export(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool
         budget = Budget(cap)
         writer = AnthropicParser(model, key, FirstLine, FIRST_LINE_MAX_TOKENS, thinking={"type": "disabled"})
         try:
-            written, errors = await write_first_lines(con, run_id, todo, model, writer, budget)
+            written, errors = await write_first_lines(con, run_id, todo, model, writer, budget, openers=openers)
             db.finish_run(con, run_id, "partial" if errors else "success", {"first_lines": written},
                           budget.spent_usd, "\n".join(errors) or None)
         finally:
@@ -598,12 +603,19 @@ async def _export(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool
 
 
 @app.command()
-def export(campaign: str = CAMPAIGN, pilot: bool = PILOT, dry_run: bool = DRY_RUN, yes: bool = YES) -> None:
+def export(
+    campaign: str = CAMPAIGN,
+    pilot: bool = PILOT,
+    dry_run: bool = DRY_RUN,
+    yes: bool = YES,
+    rewrite: str = typer.Option(None, "--rewrite", help="Write the first lines for this signal again, "
+                                                        "e.g. missed_call_reviews."),
+) -> None:
     """Stage 8: write first lines, leads.csv and report.md for the kept companies."""
     cfg = _load(campaign, pilot)
     con = db.connect(db.db_path(cfg.name, pilot))
     try:
-        asyncio.run(_export(cfg, con, pilot, dry_run, yes))
+        asyncio.run(_export(cfg, con, pilot, dry_run, yes, rewrite))
     finally:
         con.close()
 

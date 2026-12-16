@@ -1,6 +1,6 @@
 # sieve results
 
-_Stages 1-5 measured on the first full campaign run (2026-12-14). Enrichment, accuracy and
+_Stages 1-8 measured on the first full campaign run (2026-12-14 to 2026-12-15). Accuracy and
 the holdout are not measured yet and stay TBD. Nothing is estimated. The companies and people
 in real runs stay in the gitignored `data/` and `out/` folders; this file shows aggregates
 only._
@@ -11,7 +11,7 @@ only._
   great / okay / bad by hand from the rubric alone, before looking at any scores.
 - **Tuning:** only by editing the points table, never the labels.
 - **Holdout:** TBD companies, run once with the points table frozen.
-- **Run:** 2026-12-14, first client campaign (HVAC, 12 towns in NJ and NYC), full run, stages 1-5.
+- **Run:** 2026-12-14 to 2026-12-15, first client campaign (HVAC, 12 towns in NJ and NYC), full run, stages 1-8.
 
 ## Funnel
 
@@ -23,18 +23,23 @@ only._
 | Scraped (ok or thin) | 176 |
 | Passed filter | 110 |
 | Scored | 110 |
-| Qualified (at or above threshold 65) | 14 (30 under the first rubric; see the build log) |
-| Enriched | TBD |
-| Enrichments avoided | TBD |
+| Qualified (at or above threshold 60) | 20 |
+| Kept and enriched (Apollo looked) | 20 |
+| Apollo found a person (owner, president, VP, GM) | 9 |
+| Verified email | 6 (30% of kept) |
+| Person found, email unavailable | 3 |
+| No matching person in Apollo | 11 |
+| Enrichments avoided | 90 scored companies and 284 sourced companies never sent to Apollo |
 
 ## Cost
 
 | Item | Value |
 |---|---|
-| Claude | $5.3047 in all: two full classify passes (rubric changed), summaries $0.0729, filter $0.0031. Classify per company: $0.0265 uncached, $0.0189 with prompt caching |
+| Claude | $5.3101 in all: two full classify passes (rubric changed) $5.2287, summaries $0.0729, first lines $0.0054, filter $0.0031. Classify per company: $0.0265 uncached, $0.0189 with prompt caching |
 | Apify | $3.5529 (estimate was $5.76) |
-| Apollo credits | TBD (stage 7 not built) |
-| Cost per qualified company | $0.633 ($8.8576 / 14), before enrichment, including the re-classification |
+| Apollo credits | 9 (20 searches at 0 credits; 9 matches returned data; cap 60) |
+| Cost per qualified company | $0.443 ($8.8630 / 20), Apify + Claude, plus 9 Apollo credits in all |
+| Cost per verified email | $1.477 ($8.8630 / 6), Apify + Claude, plus 9 Apollo credits in all |
 
 ## Quote check
 

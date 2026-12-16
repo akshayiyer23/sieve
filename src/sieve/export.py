@@ -30,24 +30,27 @@ class Lead:
     signal: Signal | None
     contact: tuple | None     # (first_name, last_name, title, email, email_status)
     first_line: str | None
+    summary: str | None = None    # stage 3 site summary: company details for the first line
 
 
 def kept_leads(con, campaign: Campaign) -> list[Lead]:
     rows = con.execute("""
         SELECT k.company_id, c.name, c.domain, c.city, s.score, s.score_breakdown, s.signals, s.answers,
-               t.first_name, t.last_name, t.title, t.email, t.email_status, t.company_id IS NOT NULL, f.line
+               t.first_name, t.last_name, t.title, t.email, t.email_status, t.company_id IS NOT NULL, f.line,
+               p.summary
         FROM cut_list k JOIN companies c USING (company_id) JOIN scores s USING (company_id)
         LEFT JOIN contacts t USING (company_id) LEFT JOIN first_lines f USING (company_id)
+        LEFT JOIN scrapes p USING (company_id)
         WHERE k.kept ORDER BY k.rank
     """).fetchall()
     out = []
     for (cid, name, domain, city, score, breakdown, signals, answers, first, last, title, email, status,
-         has_contact, line) in rows:
+         has_contact, line, summary) in rows:
         jobs = con.execute("SELECT j.title, j.url FROM companies c JOIN jobs j ON list_contains(c.hiring_urls, j.url) "
                            "WHERE c.company_id = ? ORDER BY j.posted_at DESC", [cid]).fetchall()
         sig = strongest_signal(campaign, signals or [], json.loads(answers), jobs)
         out.append(Lead(cid, name, domain, city, score, breakdown, sig,
-                        (first, last, title, email, status) if has_contact else None, line))
+                        (first, last, title, email, status) if has_contact else None, line, summary))
     return out
 
 

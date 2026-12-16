@@ -5,11 +5,17 @@ cheap model from its strongest verified signal: at most 20 words, plain, no hype
 rules are checked in code as well as asked for: the word limit, a list of hype words, and,
 when the signal is a review, no run of 4+ words copied from it (never quote a bad review back
 at the owner). A line that fails is retried once with the problem named, then left empty.
+
+Review-based lines read alike in a sequence, so each one gets its own sentence structure (from
+STRUCTURES, in turn) and must use one company detail (town, a service, years in business) that
+code finds in the company's town or stage 3 summary and in the line. No two lines may open with
+the same three words. These lines get two retries instead of one.
 """
 
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import re
 from dataclasses import dataclass
@@ -63,6 +69,25 @@ def strongest_signal(campaign, signals: list[str], answers: list[dict], jobs: li
 
 class FirstLine(BaseModel):
     first_line: str = Field(description="One sentence or two short ones, at most 20 words.")
+    detail: str = Field("", description="The company detail the line uses, copied word for word from the facts "
+                                        "given (town, service or years in business). Empty if none was asked for.")
+
+
+# Sentence structures for review-based lines, handed out in turn so a sequence doesn't read like a template.
+STRUCTURES = [
+    "Open with the company detail, then ask a short question about calls coming in while the crew is on jobs.",
+    "Start with 'Quick question:' and ask who handles the phone when every tech is out, tied to the detail.",
+    "State plainly that a few reviewers had trouble getting a call back, then say that's common for busy shops like theirs, using the detail.",
+    "Start with the detail as context (e.g. 'With crews covering <town>...'), then note callbacks can slip.",
+    "Ask a direct question about returning calls during the busy season, naming the detail.",
+    "Say you were reading up on them (use the detail), and mention a couple of reviews about reaching the office.",
+    "Lead with the busy season for the service in the detail, then say missed calls are the usual side effect.",
+    "Write a two-sentence line: a short fact using the detail, then a question about after-job callbacks.",
+    "Open with 'Most shops your size' and connect it to the detail and to calls that wait until the end of the day.",
+    "Mention the detail, then say some customers noted it took a while to hear back, framed as a sign of being busy.",
+    "Start with 'Curious' and ask how they keep up with calls while handling the service in the detail.",
+    "Open with 'Running' plus the detail, then note that phones are hard to cover from a job site.",
+]
 
 
 FIRST_LINE_SYSTEM = """You write the first line of a cold email to the owner of a small home-services company. The sender sells an AI phone receptionist that answers every call, day or night.
@@ -84,16 +109,43 @@ SIGNAL_HINTS = {
 }
 
 
-def first_line_prompt(name: str, city: str | None, sig: Signal, problem: str | None = None) -> str:
+def first_line_prompt(name: str, city: str | None, sig: Signal, problem: str | None = None,
+                      details: str | None = None, structure: str | None = None) -> str:
     lines = [f"Company: {name} ({city or 'location unknown'})",
              f"Signal: {SIGNAL_HINTS.get(sig.name, sig.name.replace('_', ' '))}"]
     if sig.quote:
         lines.append(f"Evidence ({sig.source}; context only, don't quote a review): {sig.quote}")
     if sig.reason:
         lines.append(f"Note: {sig.reason}")
+    if details is not None:
+        lines.append(f"Company facts (pick ONE detail: their town, one service they offer, or how long they've been "
+                     f"in business; copy it into `detail` word for word): {details}")
+    if structure:
+        lines.append(f"Structure: {structure} Don't reuse the example sentences from the rules.")
     if problem:
         lines.append(f"Your previous line was rejected ({problem}). Write a new, shorter one.")
     return "\n".join(lines)
+
+
+def _norm(text: str) -> str:
+    return " ".join(re.findall(r"[a-z0-9']+", text.lower()))
+
+
+def check_detail(line: str, detail: str, details: str) -> str | None:
+    """The detail must come from the company facts and show up in the line."""
+    d = _norm(detail)
+    if not d:
+        return "no company detail used; use one from the company facts"
+    if d not in _norm(details):
+        return f"detail {detail!r} isn't in the company facts; copy one word for word"
+    words = [w for w in d.split() if len(w) >= 4 or w.isdigit()]
+    if words and not any(w in _norm(line).split() for w in words):
+        return f"the line doesn't mention the detail {detail!r}"
+    return None
+
+
+def opener(line: str) -> str:
+    return " ".join(_norm(line).split()[:3])
 
 
 def check_line(line: str, sig: Signal) -> str | None:
@@ -116,18 +168,26 @@ def check_line(line: str, sig: Signal) -> str | None:
     return None
 
 
-async def write_first_lines(con, run_id: str, items: list[tuple[str, str, str | None, Signal]], model: str,
-                            writer, budget: Budget, concurrency: int = 4) -> tuple[int, list[str]]:
-    """items: (company_id, name, city, signal). Returns (written, errors)."""
+async def write_first_lines(con, run_id: str, items: list[tuple], model: str, writer, budget: Budget,
+                            concurrency: int = 4, openers: set[str] | None = None) -> tuple[int, list[str]]:
+    """items: (company_id, name, city, signal) or (..., details). With details, a review-based
+    line gets the next structure from STRUCTURES and must use a company detail. `openers` holds
+    the first three words of lines already written; a new line may not repeat one.
+    Returns (written, errors)."""
     sem = asyncio.Semaphore(concurrency)
     errors: list[str] = []
     done = 0
+    taken = set(openers or ())
+    turn = itertools.count()
 
-    async def one(company_id: str, name: str, city: str | None, sig: Signal) -> None:
+    async def one(company_id: str, name: str, city: str | None, sig: Signal, details: str | None = None) -> None:
         nonlocal done
+        vary = details is not None and sig.source == "review"
+        structure = STRUCTURES[next(turn) % len(STRUCTURES)] if vary else None
+        facts = f"{city or ''}. {details or ''}"
         problem, line, usd = None, "", 0.0
-        for _attempt in (1, 2):
-            prompt = first_line_prompt(name, city, sig, problem)
+        for _attempt in range(3 if vary else 2):
+            prompt = first_line_prompt(name, city, sig, problem, facts if vary else None, structure)
             async with sem:
                 try:
                     budget.check(worst := worst_case(model, len(FIRST_LINE_SYSTEM) + len(prompt), FIRST_LINE_MAX_TOKENS))
@@ -146,7 +206,12 @@ async def write_first_lines(con, run_id: str, items: list[tuple[str, str, str | 
                         [run_id, f"first_line|{company_id}", out.usd, json.dumps(out.usage()), db.now()])
             candidate = out.parsed.first_line.strip() if isinstance(out.parsed, FirstLine) else ""
             problem = check_line(candidate, sig) if candidate else f"no line (stop_reason {out.stop_reason})"
+            if not problem and vary:
+                problem = check_detail(candidate, out.parsed.detail, facts)
+            if not problem and vary and opener(candidate) in taken:
+                problem = f"opens with the same words as another line ({opener(candidate)!r}); start differently"
             if not problem:
+                taken.add(opener(candidate))
                 line = candidate
                 break
             if candidate:

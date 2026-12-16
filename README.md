@@ -17,19 +17,21 @@ contacts you will actually email.</p>
 
 ---
 
-> **Status:** setup only. The stages are being built one at a time; see
-> [docs/build-log.md](docs/build-log.md). Every number below is TBD until it is measured.
+> **Status:** stages 1-8 built and run once on the first campaign. The eval (accuracy on a
+> frozen holdout) is next; see [docs/build-log.md](docs/build-log.md). Every number below is
+> measured; TBD means not measured yet.
 
 ## Results
 
 | What | Result | Notes |
 |---|---|---|
 | Accuracy on a frozen holdout | **TBD** | Hand labels made before looking at any scores |
-| Companies sourced → qualified | TBD → TBD | First campaign: HVAC owners in NJ and NYC |
-| Enrichments avoided | TBD | Companies sieve never paid to enrich |
-| Quotes dropped by the check | TBD | "Yes" answers whose quote wasn't in the evidence |
-| Cost per qualified company | TBD | Claude + Apify + Apollo, all measured |
-| Total cost of the first run | TBD | Caps: $3 Claude, $8 Apify, 60 Apollo credits |
+| Companies sourced → qualified | 310 → 20 | First campaign: HVAC owners in NJ and NYC |
+| Verified emails | 6 of 20 kept | Apollo had no matching person for 11; 3 had no email |
+| Enrichments avoided | 90 scored, 284 sourced | Companies sieve never sent to Apollo |
+| Quotes dropped by the check | 3 of 209 | "Yes" answers whose quote wasn't in the evidence or wasn't the evidence asked for |
+| Cost per qualified company | $0.443 | Claude + Apify, plus 9 Apollo credits in all |
+| Total cost of the first run | $8.86 + 9 Apollo credits | Claude $5.31 (including one full re-classification), Apify $3.55 |
 
 **How to read these.** TBD. This section will say how many companies were labeled, who labeled
 them, which numbers are optimistic (tuned on the same companies) and which to quote (the

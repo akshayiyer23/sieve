@@ -25,7 +25,15 @@ from sieve.enrich import (
 )
 from sieve.export import LEAD_COLUMNS, kept_leads, write_leads
 from sieve.llm import Budget, Completion
-from sieve.personalize import FirstLine, Signal, check_line, strongest_signal, write_first_lines
+from sieve.personalize import (
+    STRUCTURES,
+    FirstLine,
+    Signal,
+    check_detail,
+    check_line,
+    strongest_signal,
+    write_first_lines,
+)
 from sieve.report import build_report
 
 TITLES = ["owner", "president", "founder", "ceo", "general manager"]
@@ -218,7 +226,9 @@ class FakeWriter:
     async def __call__(self, system, prompt):
         assert "Never shame the owner" in system
         self.prompts.append(prompt)
-        return Completion(None, "claude-haiku-5-5", 300, 30, "end_turn", FirstLine(first_line=self.lines.pop(0)))
+        line = self.lines.pop(0)
+        line, detail = line if isinstance(line, tuple) else (line, "")
+        return Completion(None, "claude-haiku-5-5", 300, 30, "end_turn", FirstLine(first_line=line, detail=detail))
 
 
 def test_rejected_line_is_retried_with_the_problem_named(con):
@@ -240,6 +250,35 @@ def test_line_that_fails_twice_is_left_empty(con):
                                                  "claude-haiku-5-5", fake, Budget(1.0)))
     assert done == 0 and len(errors) == 1
     assert con.execute("SELECT line FROM first_lines").fetchone()[0] == ""
+
+
+FACTS = "Exampleton. Fake Air has served Exampleton for 30 years and installs heat pumps and boilers."
+
+
+@pytest.mark.parametrize("line,detail,problem", [
+    ("Running installs around town keeps a crew busy. Who answers the phone meanwhile?", "heat pumps",
+     "doesn't mention"),
+    ("After 30 years in Exampleton, who answers the phone while the crew is out?", "30 years", None),
+    ("Who answers the phone while the crew is out?", "", "no company detail"),
+    ("After 40 years, who answers the phone?", "40 years", "isn't in the company facts"),
+])
+def test_detail_check(line, detail, problem):
+    result = check_detail(line, detail, FACTS)
+    assert (result is None) if problem is None else (problem in result)
+
+
+def test_review_lines_get_different_structures_details_and_openers(con):
+    run_id = db.start_run(con, "export", "example", True, 0.0)
+    fake = FakeWriter([("After 30 years in Exampleton, who answers the phone while the crew is out?", "30 years"),
+                       ("After 30 years in Exampleton, who picks up during the busy season?", "Exampleton"),
+                       ("Quick question: with boilers in season, who returns calls in Exampleton?", "boilers")])
+    items = [("a.example", "Fake A", "Exampleton", REVIEW_SIG, FACTS), ("b.example", "Fake B", "Exampleton", REVIEW_SIG, FACTS)]
+    done, errors = asyncio.run(write_first_lines(con, run_id, items, "claude-haiku-5-5", fake, Budget(1.0), concurrency=1))
+    assert (done, errors) == (2, [])
+    assert STRUCTURES[0] in fake.prompts[0] and STRUCTURES[1] in fake.prompts[1]
+    assert "opens with the same words as another line" in fake.prompts[2]
+    lines = [r[0] for r in con.execute("SELECT line FROM first_lines ORDER BY company_id").fetchall()]
+    assert lines[1].startswith("Quick question")
 
 
 def test_leads_csv_and_report(con, tmp_path):

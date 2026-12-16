@@ -37,6 +37,7 @@ def build_report(con, campaign: Campaign) -> str:
     apify = q("SELECT coalesce(sum(usd), 0) FROM spend WHERE provider = 'apify'")
     credits = q("SELECT coalesce(sum(credits), 0) FROM spend WHERE provider = 'apollo'")
     kept = q("SELECT count(*) FROM cut_list WHERE kept")
+    verified = q("SELECT count(*) FROM contacts WHERE status = 'verified'")
     dollars = claude_total + apify
     filt = con.execute("SELECT decision, count(*) FROM filter_decisions GROUP BY 1 ORDER BY 2 DESC").fetchall()
     retry = q("SELECT count(*) FROM filter_decisions WHERE decision = 'retry'")
@@ -60,5 +61,7 @@ def build_report(con, campaign: Campaign) -> str:
     lines += [f"| Claude: {stage} ({n} calls) | ${usd:.4f} |" for stage, n, usd in claude]
     lines += [f"| Claude total | ${claude_total:.4f} |", f"| Apollo credits | {credits:g} |",
               f"| Cost per kept company (Apify + Claude, before Apollo credits) | "
-              f"{'$%.3f' % (dollars / kept) if kept else 'n/a'} ({kept} kept) |", ""]
+              f"{'$%.3f' % (dollars / kept) if kept else 'n/a'} ({kept} kept) |",
+              f"| Cost per verified email (Apify + Claude, before Apollo credits) | "
+              f"{'$%.3f' % (dollars / verified) if verified else 'n/a'} ({verified} verified) |", ""]
     return "\n".join(lines)
