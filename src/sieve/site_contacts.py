@@ -87,7 +87,7 @@ def find_names(pages: list[tuple[str, str]], company_name: str) -> list[Found]:
                 if pattern is NAME_PATTERNS[0] and before and before.group(1).lower() not in OK_BEFORE_TITLE:
                     continue                       # "bank president Jamie Doe" is someone else's president
                 if set(re.findall(r"[a-z]+", name.lower())) <= company_words:
-                    continue                       # "Stanley Ruth, president" is the company, not a person
+                    continue                       # "Jane Doe Heating, president" is the company, not a person
                 start = text.rfind(". ", 0, m.start()) + 1
                 end = text.find(". ", m.end())
                 if OLD_YEAR.search(text[start:end if end >= 0 else len(text)]):

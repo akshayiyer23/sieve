@@ -167,6 +167,8 @@ CREATE TABLE IF NOT EXISTS classifications (
 -- sha256 of the rubric sent. A row from an older rubric is stale: it's classified again and
 -- never scored. Added after the first stage 5 pilot, so older files get the column too.
 ALTER TABLE classifications ADD COLUMN IF NOT EXISTS rubric_sha VARCHAR;
+-- Stage 3: why a scraped site has no usable summary (empty_scrape | refusal). Never sent to classify.
+ALTER TABLE scrapes ADD COLUMN IF NOT EXISTS summary_skipped VARCHAR;
 
 -- Stage 5b-d. Checked answers, score, band and confidence, all computed in code.
 CREATE TABLE IF NOT EXISTS scores (
@@ -195,6 +197,16 @@ CREATE TABLE IF NOT EXISTS cut_list (
     kept BOOLEAN NOT NULL,
     reason VARCHAR NOT NULL,
     cut_at TIMESTAMP NOT NULL
+);
+
+-- sieve eval. One row per run; a holdout runs once per labels file.
+CREATE TABLE IF NOT EXISTS eval_runs (
+    labels_sha VARCHAR NOT NULL,
+    points_sha VARCHAR NOT NULL,
+    holdout BOOLEAN NOT NULL,
+    labeled INTEGER NOT NULL,
+    accuracy DOUBLE,
+    run_at TIMESTAMP NOT NULL
 );
 
 -- Stage 7. Every provider response, keyed by provider + endpoint + sha256 of normalized inputs.

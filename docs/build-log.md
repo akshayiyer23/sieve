@@ -698,3 +698,44 @@ Stages built:
   - It's on the high side: 39 of the final classify calls ran before prompt caching
     ($0.0265 vs $0.0189), and 2 companies classified once were later rejected by the domain
     check.
+
+## 2026-12-16: sieve eval, first label check, empty-scrape fix
+
+### 1. `sieve eval`
+- New command. It matches hand labels to companies by website domain (else exact normalized
+  name), counts disqualified as bad, and prints the confusion matrix, how many of each label
+  the cut kept, and every miss with its breakdown, labeled-bad-but-kept first.
+- Each run goes in `eval_runs` with the sha of the labels file and of the points table. A
+  second `--holdout` run on the same labels file is refused.
+
+### 2. First result on the 50 labels (tuning set)
+- **0 of 13 "bad" companies kept.** 4 of them scored 50, inside the okay band but under the
+  60 cut.
+- **58% exact-label match (29 of 50).** Tuning set, and the labels are not blind, so this
+  number is optimistic. It is not the number to quote; the holdout is.
+- 14 of the 21 misses come from where the band lines sit, not from ranking: nearly every
+  company earns the full 40 fit points, so scores bunch at 40, 50 and 65. 11 labeled okay
+  scored exactly 40 (okay starts at 45); 3 labeled great were kept at 65 (great starts at 75).
+- The rubric, points and band lines were **not** changed after the labels came in.
+
+### 3. What broke: refused summaries reached classify
+- For sites whose read returned no text (or a sign-in page, or another business), the stage 3
+  summarizer replied "I can't write a summary because the website text is empty..." and that
+  reply was stored as the summary. Classify then got it as context. 10 stored summaries were
+  refusals; 3 of those companies had passed the filter and been classified with it.
+- **Fix:**
+  - No summary call when a site has no page text.
+  - A reply matching the refusal pattern is not stored.
+  - Both are marked in `scrapes.summary_skipped` and never reach classify.
+  - Scoring sets `needs_review` with reason `empty_scrape`; the report and `sieve score`
+    count them.
+  - `sieve score` clears stored refusals and deletes only those companies' classifications,
+    so only they are classified again.
+- **Result:** 3 companies re-classified for $0.0480. No score changed; all 3 are now
+  `needs_review: empty_scrape`. Cost of this build is now $8.9135 + 10 Apollo credits;
+  estimated cost to repeat, $6.0476 + 10 credits.
+
+### 4. v2
+- **Lead-gen / not-a-real-shop check.** The 4 companies labeled bad that scored 50 have only
+  fit points and no online booking. Nothing in the rubric asks whether the site is a lead-gen
+  page rather than a real shop, or whether HVAC is the main business.

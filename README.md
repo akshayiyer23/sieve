@@ -17,21 +17,21 @@ contacts you will actually email.</p>
 
 ---
 
-> **Status:** stages 1-8 built and run once on the first campaign. The eval (accuracy on a
-> frozen holdout) is next; see [docs/build-log.md](docs/build-log.md). Every number below is
+> **Status:** stages 1-8 and `sieve eval` built and run once on the first campaign. The
+> frozen holdout is next; see [docs/build-log.md](docs/build-log.md). Every number below is
 > measured; TBD means not measured yet.
 
 ## Results
 
 | What | Result | Notes |
 |---|---|---|
-| Accuracy on a frozen holdout | **TBD** | Hand labels made before looking at any scores |
+| Accuracy on a frozen holdout | **TBD** | Tuning set so far: 58% exact-label match on 50, 0 of 13 "bad" kept (labels not blind) |
 | Companies sourced → qualified | 310 → 20 | First campaign: HVAC owners in NJ and NYC |
 | Contacts for the 20 kept | 6 verified, 5 website, 9 phone only | Website emails are public addresses on their own site; every row has the Maps phone |
 | Enrichments avoided | 90 scored, 284 sourced | Companies sieve never sent to Apollo |
 | Quotes dropped by the check | 3 of 209 | "Yes" answers whose quote wasn't in the evidence or wasn't the evidence asked for |
-| Cost per qualified company | $0.443 | Claude + Apify, plus 10 Apollo credits in all |
-| Total cost of the first run | $8.87 + 10 Apollo credits | Claude $5.31 (including one full re-classification), Apify $3.55 |
+| Cost per qualified company | $0.446 | Claude + Apify, plus 10 Apollo credits in all |
+| Total cost of the first run | $8.91 + 10 Apollo credits | Claude $5.36 (including one full re-classification), Apify $3.55 |
 | Estimated cost to repeat it | $6.05 + 10 Apollo credits | Last run per item only, no debugging re-runs |
 
 **How to read these.** TBD. This section will say how many companies were labeled, who labeled
@@ -161,8 +161,9 @@ Keys only ever come from `.env`.
 
 ## Known gaps
 
-- Stages 1-8 are built. `sieve eval` (comparing hand labels to bands) is not yet; `sieve
-  labels` writes the blind sheet to label.
+- `sieve eval` compares hand labels to bands. The holdout run is still to come.
+- No check yet for lead-gen sites posing as local shops, or for businesses where HVAC is a
+  side line (v2).
 - Phone-only companies (no website) are dropped because we can't scrape or enrich them.
 - Websites that block non-browser clients, or that render their text with JavaScript, give
   thin evidence and low confidence. sieve doesn't run a browser.

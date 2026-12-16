@@ -69,6 +69,9 @@ This is the same approach as tripwire: the model classifies text, plain code com
      disabled. A Claude budget checks a worst-case cost before every call and logs the real
      cost from token usage after it.
    - Sites already read are skipped, so re-runs are free. Failed sites are retried.
+   - A site with no page text gets no summary call. A summary that refuses ("I can't write a
+     summary...") is not stored. Both are marked in `scrapes.summary_skipped` and never sent to
+     classify; stage 5 sets `needs_review` with reason `empty_scrape`, and the report counts them.
 4. **Cheap filter** (`sieve filter`, `--show` prints every decision).
    - Free rules run first, on data fields only: no website, `min_reviews`, the Google Maps
      `categoryName` allowlist, excluded name patterns (whole words), a franchise brand in the
@@ -196,7 +199,9 @@ This is the same approach as tripwire: the model classifies text, plain code com
      dropped quotes, `needs_review` rows, total cost and cost per qualified company.
 
 **`sieve eval --labels <csv>`** compares hand labels (great/okay/bad) to the computed bands.
-- It reports accuracy, a confusion matrix, and every miss with its breakdown.
+- It reports accuracy, a confusion matrix, how many of each label the cut kept, and every miss
+  with its breakdown (labeled bad but kept listed first). Labels match by website domain, else
+  exact normalized name; disqualified counts as bad. Runs are stored in `eval_runs`.
 - `--holdout` runs once with the points table frozen.
 - Target: 50 labels (10 yes, 10 no, 30 unsure), all labeled before looking at any scores.
 - `sieve labels --campaign <name>` writes `out/<name>/labels_blind.csv` (gitignored): 50
@@ -335,4 +340,5 @@ uv run sieve enrich --campaign example --fallback --dry-run   # website lookup (
 uv run sieve export --campaign example --pilot             # first lines, leads.csv, report.md
 uv run sieve export --campaign example --rewrite missed_call_reviews   # redo one signal's lines
 uv run sieve labels --campaign example --pilot             # blind 50-company label sheet
+uv run sieve eval --campaign example --labels out/example/labels_blind.csv   # matrix, kept by label, misses
 ```

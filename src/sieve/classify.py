@@ -33,6 +33,7 @@ CLASSIFY_EFFORT = "medium"
 PAGE_BUDGET = 8_000                  # page text per company in the prompt; quotes are checked on full text
 MATCH_CONTEXT = 300                  # characters kept on each side of a regex match
 GAP = "\n[...]\n"
+EMPTY_SCRAPE = "empty_scrape"        # review reason: no usable site text or summary
 
 
 def rubric_questions(rubric_text: str) -> list[str]:
@@ -78,6 +79,7 @@ class Evidence:
     state: str | None
     scrape_status: str | None
     summary: str | None
+    summary_skipped: str | None = None      # empty_scrape | refusal: no usable site text
     pages: list[tuple[str, str, str]] = field(default_factory=list)       # (url, text, kind)
     reviews: list[tuple[str, float | None, str | None, str]] = field(default_factory=list)
     facts: list[tuple[str, str | None, str, str, str]] = field(default_factory=list)
@@ -97,7 +99,8 @@ class Evidence:
 
 def load_evidence(con, company_id: str) -> Evidence:
     row = con.execute("""
-        SELECT c.name, c.category, c.rating, c.review_count, c.city, c.state, s.status, s.summary
+        SELECT c.name, c.category, c.rating, c.review_count, c.city, c.state, s.status, s.summary,
+               s.summary_skipped
         FROM companies c LEFT JOIN scrapes s USING (company_id) WHERE c.company_id = ?
     """, [company_id]).fetchone()
     ev = Evidence(company_id, *row)
@@ -328,6 +331,9 @@ def score_all(con, campaign: Campaign, today: datetime | None = None) -> dict:
         checked = check_all(json.loads(answers_json), questions, ev.sources(), campaign.points.quote_patterns)
         checked = settle_conflicts(campaign, checked)
         result = score(campaign, ev.facts_for_score(), checked, today)
+        if ev.summary_skipped or not ev.pages:          # scored on reviews and Maps data alone
+            result.needs_review = True
+            result.review_reasons.append(EMPTY_SCRAPE)
         level, detail = confidence(ev.scrape_status, len(ev.pages), len(ev.reviews), checked)
         dropped = sum(c.dropped is not None for c in checked)
         out.append([company_id, json.dumps([c.__dict__ for c in checked]), dropped, result.score,
@@ -345,4 +351,5 @@ def score_all(con, campaign: Campaign, today: datetime | None = None) -> dict:
         raise
     bands = {b: sum(r[6] == b for r in out) for b in ("great", "okay", "bad", "disqualified")}
     return {"scored": len(out), **bands, "needs_review": sum(r[12] for r in out),
+            "empty_scrape": sum(EMPTY_SCRAPE in (r[13] or "") for r in out),
             "dropped_quotes": sum(r[2] for r in out)}

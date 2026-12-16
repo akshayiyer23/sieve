@@ -450,6 +450,10 @@ def test_classify_store_check_and_score_end_to_end(con):
     assert answers["phone_answered_24_7"]["model_answer"] == "yes"
     # Sample Air has no pages or reviews, so every quote is dropped.
     assert counts["dropped_quotes"] == 1 + 4 and counts["scored"] == 2
+    # ...and is flagged for review: it was scored on Maps data alone.
+    assert counts["empty_scrape"] == 1
+    assert con.execute("SELECT needs_review, review_reason FROM scores WHERE company_id = 'sample-air.example'"
+                       ).fetchone() == (True, "empty_scrape")
 
 
 def test_rerun_never_reclassifies(con):
@@ -547,6 +551,43 @@ def test_blind_sample_hides_scores_and_spans_the_range(tmp_path):
     assert text.splitlines()[0] == ",".join(BLIND_COLUMNS)
     assert "secret breakdown" not in text and "okay" not in text and "score" not in text.lower()
 
+
+
+def test_eval_compares_labels_to_bands(tmp_path):
+    from sieve import evaluate
+
+    con = db.connect(tmp_path / "eval.duckdb")
+    for cid, name, band, pts, kept in [("a.example", "Fake A", "okay", 65, True),
+                                         ("b.example", "Fake B", "disqualified", 0, False),
+                                         ("c.example", "Fake C", "okay", 50, False)]:
+        con.execute("INSERT INTO companies (company_id, name, name_norm, domain, place_ids) VALUES (?, ?, ?, ?, [])",
+                    [cid, name, name.lower(), cid])
+        con.execute("INSERT INTO scores (company_id, answers, dropped_quotes, score, fit, timing, band, "
+                    "score_breakdown, confidence, needs_review, scored_at) VALUES (?, '[]', 0, ?, 0, 0, ?, "
+                    "'x', 'high', false, ?)", [cid, pts, band, db.now()])
+        con.execute("INSERT INTO cut_list VALUES (?, 1, ?, ?, 'r', ?)", [cid, pts, kept, db.now()])
+    path = tmp_path / "labels.csv"
+    path.write_text("\ufeffname,website,label\nFake A,https://www.a.example/,Great\n"
+                    "Fake B,https://b.example/,bad\nFake C,,bad\nFake D,https://d.example/,okay\nFake E,,\n",
+                    encoding="utf-8")
+    labeled = evaluate.read_labels(path)
+    assert len(labeled) == 4                                     # blank label skipped, BOM and case handled
+    rows, missing = evaluate.compare(con, labeled)
+    assert [lb["name"] for lb in missing] == ["Fake D"]
+    by = {r.name: r for r in rows}
+    assert by["Fake B"].predicted == "bad"                       # disqualified counts as bad
+    assert by["Fake C"].band == "okay"                           # matched by name when there's no website
+    assert evaluate.accuracy(rows) == pytest.approx(1 / 3)
+    m = evaluate.confusion(rows)
+    assert m["great"]["okay"] == 1 and m["bad"]["bad"] == 1 and m["bad"]["okay"] == 1
+    sha = evaluate.file_sha(path)
+    evaluate.record_run(con, sha, "p", True, 3, 0.33)
+    with pytest.raises(ValueError, match="holdout runs once"):
+        evaluate.record_run(con, sha, "p", True, 3, 0.33)
+    evaluate.record_run(con, sha, "p", False, 3, 0.33)           # tuning runs are unlimited
+    path.write_text("name,website,label\nFake A,a.example,maybe\n")
+    with pytest.raises(ValueError, match="not great, okay or bad"):
+        evaluate.read_labels(path)
 
 # --- prompt caching -----------------------------------------------------------------------------
 

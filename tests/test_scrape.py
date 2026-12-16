@@ -271,6 +271,51 @@ def test_failed_summary_is_reported_and_retried(con):
     assert [cid for cid, _ in pending_summaries(con)] == ["sample-air.example"]
 
 
+REFUSAL = ("I can't write a summary because the website text is empty. If you paste the text scraped "
+           "from the business's website, I'll write the summary.")
+
+
+def test_empty_sites_get_no_call_and_refusals_are_not_stored(con):
+    run_scrape(con, FakeWeb())
+    first, second, third = [cid for cid, _ in pending_summaries(con)]
+    con.execute("UPDATE pages SET text = '  ' WHERE company_id = ?", [first])
+    names = dict(con.execute("SELECT company_id, name FROM companies").fetchall())
+
+    class Refuses(FakeSummarizer):
+        async def __call__(self, name, site_text):
+            out = await super().__call__(name, site_text)
+            return Completion(REFUSAL, out.model, 3000, 60, "end_turn") if name == names[second] else out
+
+    fake = Refuses()
+    done, errors, budget = summarize(con, fake)
+    assert names[first] not in fake.calls                       # no page text: no call
+    assert done == 1 and errors == [] and budget.spent_usd > 0  # the refusal was paid for, not kept
+    rows = dict(con.execute("SELECT company_id, summary_skipped FROM scrapes WHERE company_id IN (?, ?, ?)",
+                            [first, second, third]).fetchall())
+    assert rows == {first: "empty_scrape", second: "refusal", third: None}
+    assert con.execute("SELECT summary FROM scrapes WHERE company_id = ?", [second]).fetchone()[0] is None
+    assert pending_summaries(con) == []                         # neither is retried
+
+
+def test_stored_refusals_are_cleared_and_their_classification_redone(con):
+    from sieve.scrape import clear_unusable_summaries
+
+    run_scrape(con, FakeWeb())
+    summarize(con, FakeSummarizer())
+    first, second, _ = con.execute("SELECT company_id FROM scrapes WHERE summary IS NOT NULL "
+                                   "ORDER BY company_id").fetchall()
+    con.execute("UPDATE scrapes SET summary = ? WHERE company_id = ?", [REFUSAL, first[0]])
+    for cid in (first[0], second[0]):
+        con.execute("INSERT INTO classifications (company_id, model, answers, summary, usd, input_tokens, "
+                    "output_tokens, run_id, classified_at, rubric_sha) VALUES (?, 'm', '[]', 's', 0, 0, 0, "
+                    "'r', ?, 'x')", [cid, db.now()])
+    assert clear_unusable_summaries(con) == [first[0]]
+    assert con.execute("SELECT summary, summary_skipped FROM scrapes WHERE company_id = ?",
+                       [first[0]]).fetchone() == (None, "refusal")
+    assert [r[0] for r in con.execute("SELECT company_id FROM classifications").fetchall()] == [second[0]]
+    assert clear_unusable_summaries(con) == []                  # a re-run does nothing
+
+
 def test_hints_match_segment_or_link_text_starts_and_prefer_short_paths():
     assert matches_hint("about", "/about-us/", "")
     assert matches_hint("about", "/x", "About Our Team")

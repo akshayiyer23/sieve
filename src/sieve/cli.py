@@ -21,7 +21,7 @@ from rich.table import Table
 
 from sieve import classify as stage5
 from sieve import cut as stage6
-from sieve import db, site_contacts
+from sieve import db, evaluate, site_contacts
 from sieve import enrich as stage7
 from sieve import export as stage8
 from sieve import filter as stage4
@@ -45,6 +45,7 @@ from sieve.score import check_signals
 from sieve.scrape import (
     SUMMARY_MAX_CHARS,
     Fetcher,
+    clear_unusable_summaries,
     no_website_count,
     pending_scrapes,
     pending_summaries,
@@ -387,6 +388,10 @@ async def _score(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool,
     except ValueError as e:
         console.print(f"[red]{campaign.name}: {e}[/red]")
         raise typer.Exit(code=2) from e
+    redo = clear_unusable_summaries(con)
+    if redo:
+        console.print(f"{len(redo)} company(ies) had an empty scrape or a refused summary; their "
+                      "classification was made with that context and will be redone without it.")
     todo = stage5.pending_classifications(con, campaign.rubric_text)
     stale = stage5.stale_classifications(con, campaign.rubric_text)
     model = campaign.models.classify
@@ -459,7 +464,7 @@ async def _score(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool,
     result = Table(title="Score")
     result.add_column("Step")
     result.add_column("Count", justify="right")
-    for k in ("classified", "scored", "great", "okay", "bad", "disqualified", "needs_review",
+    for k in ("classified", "scored", "great", "okay", "bad", "disqualified", "needs_review", "empty_scrape",
               "dropped_quotes", "errors"):
         result.add_row(k.replace("_", " "), str(counts[k]))
     console.print(result)
@@ -720,7 +725,54 @@ def eval_(
     holdout: bool = typer.Option(False, "--holdout", help="One run, points table frozen."),
 ) -> None:
     """Compare hand labels to computed bands: accuracy, confusion matrix, every miss."""
-    _not_built("eval")
+    cfg = _load(campaign, False)
+    path = Path(labels) if Path(labels).is_absolute() else ROOT / labels
+    try:
+        labeled = evaluate.read_labels(path)
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]")
+        raise typer.Exit(code=1) from None
+    con = db.connect(db.db_path(cfg.name, False))
+    try:
+        rows, missing = evaluate.compare(con, labeled)
+        acc = evaluate.accuracy(rows)
+        try:
+            evaluate.record_run(con, evaluate.file_sha(path), evaluate.points_sha(cfg.points), holdout,
+                                len(rows), acc)
+        except ValueError as e:
+            console.print(f"[red]{e}[/red]")
+            raise typer.Exit(code=1) from None
+    finally:
+        con.close()
+    scored = [r for r in rows if r.predicted]
+    console.print(f"{len(labeled)} labels, {len(scored)} matched to a scored company"
+                  + (f", {len(missing)} not found" if missing else "") + (" (holdout)" if holdout else ""))
+    if acc is not None:
+        console.print(f"Accuracy: {sum(r.label == r.predicted for r in scored)}/{len(scored)} = {acc:.0%}")
+    m = evaluate.confusion(rows)
+    t = Table(title="Your label (rows) vs sieve band (columns)")
+    t.add_column("label")
+    for b in evaluate.LABELS:
+        t.add_column(b, justify="right")
+    for a in evaluate.LABELS:
+        t.add_row(a, *(str(m[a][b]) for b in evaluate.LABELS))
+    console.print(t)
+    t = Table(title="Kept by the cut, by your label")
+    t.add_column("label")
+    t.add_column("labeled", justify="right")
+    t.add_column("kept", justify="right")
+    for a in evaluate.LABELS:
+        t.add_row(a, str(sum(r.label == a for r in scored)), str(sum(r.label == a and r.kept for r in scored)))
+    console.print(t)
+    misses = sorted((r for r in scored if r.label != r.predicted),
+                    key=lambda r: (not (r.label == "bad" and r.kept), -(r.score or 0)))
+    for r in misses:
+        flag = " [bold red]KEPT[/bold red]" if r.kept else ""
+        console.print(f"\n[bold]{r.name}[/bold]: you {r.label}, sieve {r.band} ({r.score}){flag}, "
+                      f"confidence {r.confidence}" + (", needs review" if r.needs_review else ""))
+        console.print(f"  {r.breakdown}")
+    for lb in missing:
+        console.print(f"[yellow]Not found: {lb['name'] or lb['domain']}[/yellow]")
 
 
 @app.command()

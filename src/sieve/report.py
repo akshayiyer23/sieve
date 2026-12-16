@@ -59,6 +59,7 @@ def build_report(con, campaign: Campaign) -> str:
     repeat_usd = repeat.get("anthropic", 0.0) + repeat.get("apify", 0.0)
     filt = con.execute("SELECT decision, count(*) FROM filter_decisions GROUP BY 1 ORDER BY 2 DESC").fetchall()
     retry = q("SELECT count(*) FROM filter_decisions WHERE decision = 'retry'")
+    empty = q("SELECT count(*) FROM scores WHERE review_reason LIKE '%empty_scrape%'")
 
     lines = [f"# sieve report: {campaign.name}", "",
              "Every number comes from this campaign's database. The one estimate, the cost to repeat "
@@ -69,6 +70,7 @@ def build_report(con, campaign: Campaign) -> str:
               "- Filter: " + ", ".join(f"{n} {d}" for d, n in filt),
               "- Bands: " + ", ".join(f"{n} {b}" for b, n in bands),
               f"- Needs review: {q('SELECT count(*) FROM scores WHERE needs_review')}",
+              f"- Empty scrape (no usable site text; scored on reviews and Maps data): {empty}",
               f"- Dropped quotes: {q('SELECT coalesce(sum(dropped_quotes), 0) FROM scores')}",
               f"- Retry (site couldn't be read): {retry}",
               "- Enrichment results: " + (", ".join(f"{n} {s}" for s, n in contacts) or "none yet"),

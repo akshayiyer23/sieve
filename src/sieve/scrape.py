@@ -7,6 +7,9 @@ connection error, 429 or 5xx. robots.txt is respected. Plain text comes from sel
 Regex facts need no model, and each one keeps its matched text and URL. They are evidence for
 the stage 5 rubric questions, never an answer or a score on their own.
 Then a cheap model writes a factual summary using only the scraped text, within the LLM cap.
+A site with no page text gets no model call; a reply that refuses ("I can't write a summary
+because the website text is empty") is not stored as a summary. Both are marked in
+`summary_skipped`, so classify never sees them and the company is flagged `empty_scrape`.
 Companies already scraped are skipped, so a re-run costs nothing.
 """
 
@@ -34,6 +37,8 @@ THIN_CHARS = 500                 # less text than this across all pages: status 
 MAX_PAGE_CHARS = 200_000
 SUMMARY_CHARS_PER_PAGE = 4_000
 SUMMARY_MAX_CHARS = 12_000
+# The summarizer's replies when it has nothing usable: empty text, a sign-in page, another business.
+REFUSAL_RE = re.compile(r"\b(?:can't|can not|cannot|unable to) write\b.{0,40}\bsummary\b", re.I | re.S)
 SNIPPET = 70                     # characters of context kept on each side of a regex match
 MAX_PER_FACT = 3                 # distinct matches kept per fact per company
 
@@ -395,7 +400,8 @@ async def scrape_pending(con, fetcher: Fetcher, cfg: Scrape, filt: Filter,
 def pending_summaries(con) -> list[tuple[str, str]]:
     return con.execute(
         "SELECT s.company_id, c.name FROM scrapes s JOIN companies c USING (company_id) "
-        "WHERE s.status IN ('ok', 'thin') AND s.summary IS NULL ORDER BY s.company_id"
+        "WHERE s.status IN ('ok', 'thin') AND s.summary IS NULL AND s.summary_skipped IS NULL "
+        "ORDER BY s.company_id"
     ).fetchall()
 
 
@@ -408,6 +414,40 @@ def summary_input(con, company_id: str) -> str:
     ).fetchall()
     parts = [f"[{url}]\n{text[:SUMMARY_CHARS_PER_PAGE]}" for url, text in rows]
     return "\n\n".join(parts)[:SUMMARY_MAX_CHARS]
+
+
+def is_refusal(summary: str | None) -> bool:
+    return bool(summary and REFUSAL_RE.search(summary))
+
+
+def page_text_chars(con, company_id: str) -> int:
+    return con.execute("SELECT coalesce(sum(length(trim(text))), 0) FROM pages WHERE company_id = ?",
+                       [company_id]).fetchone()[0]
+
+
+def mark_skipped(con, company_id: str, why: str) -> None:
+    con.execute("UPDATE scrapes SET summary = NULL, summary_skipped = ? WHERE company_id = ?", [why, company_id])
+
+
+def clear_unusable_summaries(con) -> list[str]:
+    """Mark stored summaries that are refusals, and read sites with no page text. Their
+    classifications were made with that context, so they are deleted and classified again.
+    Returns the company_ids whose classification was deleted. Free; does nothing on a re-run."""
+    rows = con.execute("SELECT company_id, summary FROM scrapes WHERE summary_skipped IS NULL "
+                       "AND status IN ('ok', 'thin') AND (summary IS NOT NULL OR summarized_at IS NOT NULL)").fetchall()
+    redo = []
+    for company_id, summary in rows:
+        if is_refusal(summary):
+            why = "refusal"
+        elif not page_text_chars(con, company_id):
+            why = "empty_scrape"
+        else:
+            continue
+        mark_skipped(con, company_id, why)
+        if con.execute("DELETE FROM classifications WHERE company_id = ? RETURNING company_id",
+                       [company_id]).fetchall():
+            redo.append(company_id)
+    return redo
 
 
 async def summarize_pending(con, run_id: str, summarize, model: str, budget: Budget,
@@ -427,6 +467,9 @@ async def summarize_pending(con, run_id: str, summarize, model: str, budget: Bud
             if stop.is_set():
                 return
             text = summary_input(con, company_id)
+            if not page_text_chars(con, company_id):
+                mark_skipped(con, company_id, "empty_scrape")       # nothing to summarize: no call
+                return
             try:
                 budget.check(worst := worst_case(model, len(text) + 2_000, max_tokens))
             except CapExceeded as e:
@@ -448,6 +491,9 @@ async def summarize_pending(con, run_id: str, summarize, model: str, budget: Bud
         )
         if out.text is None:
             errors.append(f"{company_id}: no summary (stop_reason {out.stop_reason})")
+            return
+        if is_refusal(out.text):
+            mark_skipped(con, company_id, "refusal")
             return
         con.execute(
             "UPDATE scrapes SET summary = ?, summary_model = ?, summary_usd = ?, summarized_at = ? "
