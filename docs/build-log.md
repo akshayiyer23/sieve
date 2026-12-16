@@ -739,3 +739,13 @@ Stages built:
 - **Lead-gen / not-a-real-shop check.** The 4 companies labeled bad that scored 50 have only
   fit points and no online booking. Nothing in the rubric asks whether the site is a lead-gen
   page rather than a real shop, or whether HVAC is the main business.
+
+## 2026-12-16: next_action column, Google Sheet claim removed
+
+- **Docs said more than the code did.** README, CLAUDE.md and how-it-works.md described an
+  optional Google Sheet export. Nothing reads `output.google_sheet` and there is no gspread
+  code. The docs now say "planned, not built", and the config field has a comment saying so.
+- **`next_action` in leads.csv**, computed in code from the contact outcome, no model:
+  verified email -> `email`, website email -> `email (verify first)`, phone only -> `call`,
+  not kept -> `skip`. leads.csv holds kept companies only, so `skip` never appears in it.
+- **Re-run export** (0 model calls, $0): 6 email, 5 email (verify first), 9 call.

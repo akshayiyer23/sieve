@@ -185,7 +185,7 @@ class Enrich(_Strict):
 
 class Output(_Strict):
     dir: str
-    google_sheet: str | None = None
+    google_sheet: str | None = None    # planned, not wired up yet: nothing reads it
 
 
 class Campaign(_Strict):

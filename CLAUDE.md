@@ -180,6 +180,7 @@ This is the same approach as tripwire: the model classifies text, plain code com
        office manager, ops, ...), capped at `enrich.fallback_max_credits`.
    - `leads.csv` precedence: Apollo verified email, else website email, else phone only. Every
      row carries the Google Maps phone (E.164) and the contact's source, quote and URL.
+   - `next_action`, from code: email / email (verify first) / call; a company not kept -> skip.
 8. **Personalize + output** (`sieve export`, `sieve report`).
    - A cheap model writes one first line per company from its strongest verified signal (max
      20 words, no hype).
@@ -194,7 +195,8 @@ This is the same approach as tripwire: the model classifies text, plain code com
    - The report shows verified email / website email / phone only, credits per step, and two
      cost lines: the cost of this build (all logged spend) and the estimated cost to repeat
      the run (per item, only the last run that logged it).
-   - Outputs: an Instantly-ready CSV, an optional Google Sheet, and `report.md`. The report
+   - Outputs: an Instantly-ready CSV and `report.md`. A Google Sheet export is planned, not built
+     (`output.google_sheet` exists in the config but nothing reads it). The report
      covers the funnel (including stage 4 decided by rules vs model), enrichments avoided,
      dropped quotes, `needs_review` rows, total cost and cost per qualified company.
 

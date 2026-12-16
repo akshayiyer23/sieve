@@ -20,7 +20,7 @@ every quote, then computes the score from a points table in the campaign YAML.
 | 5 | Classify + score | Claude (strong) | The model answers the rubric questions with quotes, using the regex matches as pointers. Code checks the quotes, computes the score, band and confidence. |
 | 6 | Cut | no | Keep the top `target_count` at or above `score_threshold`. |
 | 7 | Enrich | Apollo | Only now. Find the owner or GM at each kept domain and a verified email. Cached, capped, and logged with enrichments avoided. |
-| 8 | Personalize + output | Claude (cheap) | One first line per company from its strongest verified signal. Sequencer CSV, optional Google Sheet, and `report.md`. |
+| 8 | Personalize + output | Claude (cheap) | One first line per company from its strongest verified signal. Sequencer CSV and `report.md` (Google Sheet export planned, not built). |
 
 ## The quote check
 

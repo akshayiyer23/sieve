@@ -61,8 +61,8 @@ company, cuts the list, and only then pays for contacts at the companies that ma
 6. **Cuts** to the top N above your threshold.
 7. **Enriches only the cut.** One decision-maker and a verified email per company, cached, with
    a credit cap.
-8. **Writes the output.** A first line per company, a CSV your sequencer can import, an
-   optional Google Sheet, and a report with the funnel and the costs.
+8. **Writes the output.** A first line per company, a CSV your sequencer can import, and a
+   report with the funnel and the costs. (A Google Sheet export is planned, not built.)
 
 ## Every signal is checked in code
 
@@ -109,7 +109,7 @@ flowchart LR
   CHECK --> SCORE["Score + band<br/>code, points table"]
   SCORE --> CUT["6. Cut<br/>top N over threshold"]
   CUT --> ENRICH["7. Enrich<br/>Apollo, cached, capped"]
-  ENRICH --> OUT["8. First lines, CSV,<br/>Sheet, report.md"]
+  ENRICH --> OUT["8. First lines, CSV,<br/>report.md"]
   DB[("DuckDB<br/>one file per campaign")] -.- SRC & SCRAPE & SCORE & ENRICH
 ```
 
@@ -123,7 +123,7 @@ flowchart LR
 | Sources | Apify Google Maps scraper, Apify Indeed scraper, or your own CSV |
 | Enrichment | Apollo people search (free) and people match (1 credit per email) |
 | Config | YAML validated by pydantic, rubric in markdown |
-| Review | Google Sheets (optional, gspread) |
+| Review | Google Sheets: planned, not built |
 | Tests | pytest on saved fixtures |
 
 ## Run it locally
@@ -188,7 +188,7 @@ Keys only ever come from `.env`.
       <b>Let's talk.</b> I set it up with you and prove it on your market.
       <ul>
         <li>Your ICP written as a rubric and a points table</li>
-        <li>A pilot run, reviewed together in a Google Sheet</li>
+        <li>A pilot run, reviewed together</li>
         <li>Hand labels and a holdout accuracy report on your data</li>
         <li>The first list, ready for your sequencer</li>
       </ul>

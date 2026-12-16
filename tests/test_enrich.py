@@ -329,9 +329,21 @@ def test_leads_csv_and_report(con, tmp_path):
         ("Fake top.example", "Jane Example", "jane@top.example", "verified", "Fake first line.")
     assert top["strongest_quote"] == "Nobody ever answers the phone there." and top["quote_url"] == MAPS
     assert rows[1]["email"] == "" and rows[1]["email_status"] == "phone only"
+    assert [r["next_action"] for r in rows] == ["email", "call"]
     report = build_report(con, campaign())
     assert "| Kept (stage 6) | 2 |" in report and "| Verified email | 1 |" in report
     assert "Scored but never enriched: 2" in report and "| Apollo credits | 1 |" in report
+
+
+
+def test_next_action_from_contact_outcome():
+    from sieve.export import next_action
+    assert next_action("verified email") == "email"
+    assert next_action("website email") == "email (verify first)"
+    assert next_action("phone only") == "call"
+    assert all(next_action(k, kept=False) == "skip" for k in ("verified email", "website email", "phone only"))
+    with pytest.raises(KeyError):
+        next_action("unknown")
 
 
 # --- stage 7 fallbacks ------------------------------------------------------------------------
@@ -444,6 +456,7 @@ def test_leads_have_phone_source_and_website_email(con, tmp_path):
     assert (mid["phone"], mid["email"], mid["email_status"], mid["contact_source"]) == \
         ("+17325550100", "office@mid.example", "website (not verified)", "website")
     assert (mid["contact_quote"], mid["contact_quote_url"]) == ("office@mid.example", "https://mid.example/")
+    assert (top["next_action"], mid["next_action"]) == ("email", "email (verify first)")
     report = build_report(con, campaign())
     assert "| Verified email | 1 |" in report and "| Website email (not verified) | 1 |" in report
     assert "| Phone only | 0 |" in report

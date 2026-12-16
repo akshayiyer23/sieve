@@ -6,7 +6,9 @@ in the file with an empty email, so nothing is silently filtered.
 
 Contact precedence: an Apollo verified email; else a public email from the website (not
 verified, with its quote and URL); else phone only. The name is Apollo's person, else an owner
-named on the website. Every row has the Google Maps phone.
+named on the website. Every row has the Google Maps phone. `next_action` comes from code:
+verified email -> email, website email -> email (verify first), phone only -> call, and a
+company the cut didn't keep -> skip (such companies aren't in the file).
 """
 
 from __future__ import annotations
@@ -22,7 +24,8 @@ from sieve.personalize import Signal, strongest_signal
 
 LEAD_COLUMNS = ["company", "website", "city", "phone", "contact_name", "title", "email", "email_status",
                 "contact_source", "contact_quote", "contact_quote_url", "score", "score_breakdown",
-                "strongest_quote", "quote_url", "first_line"]
+                "strongest_quote", "quote_url", "first_line", "next_action"]
+NEXT_ACTIONS = {"verified email": "email", "website email": "email (verify first)", "phone only": "call"}
 
 
 @dataclass
@@ -47,6 +50,11 @@ def outcome(ld: Lead) -> str:
     if ld.contact and ld.contact[3] and ld.contact[4] == "verified":
         return "verified email"
     return "website email" if ld.site_email else "phone only"
+
+
+def next_action(kind: str, kept: bool = True) -> str:
+    """The recommended step for a row, from its contact outcome. No model."""
+    return NEXT_ACTIONS[kind] if kept else "skip"
 
 
 def e164(phone: str | None) -> str:
@@ -103,4 +111,5 @@ def write_leads(leads: list[Lead], path: Path) -> None:
                 "score": ld.score, "score_breakdown": ld.breakdown,
                 "strongest_quote": (ld.signal.quote if ld.signal else "") or "",
                 "quote_url": (ld.signal.url if ld.signal else "") or "", "first_line": ld.first_line or "",
+                "next_action": next_action(kind),
             })
