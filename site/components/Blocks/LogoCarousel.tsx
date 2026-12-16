@@ -30,9 +30,9 @@ export function LogoCarousel() {
                 {row.map((name, index) => (
                   <Card
                     key={`first-${index}`}
-                    className="shrink-0 flex items-center justify-center h-16 w-40 opacity-60 hover:opacity-100 transition-opacity duration-300 border-0 shadow-none bg-transparent"
+                    className="shrink-0 flex items-center justify-center h-16 w-40 rounded-xl border border-neutral-300 dark:border-neutral-700 shadow-none bg-transparent ring-0"
                   >
-                    <span className="text-foreground text-lg font-semibold whitespace-nowrap">
+                    <span className="text-neutral-800 dark:text-neutral-100 text-lg font-semibold whitespace-nowrap">
                       {name}
                     </span>
                   </Card>
@@ -41,9 +41,9 @@ export function LogoCarousel() {
                 {row.map((name, index) => (
                   <Card
                     key={`second-${index}`}
-                    className="shrink-0 flex items-center justify-center h-16 w-40 opacity-60 hover:opacity-100 transition-opacity duration-300 border-0 shadow-none bg-transparent"
+                    className="shrink-0 flex items-center justify-center h-16 w-40 rounded-xl border border-neutral-300 dark:border-neutral-700 shadow-none bg-transparent ring-0"
                   >
-                    <span className="text-foreground text-lg font-semibold whitespace-nowrap">
+                    <span className="text-neutral-800 dark:text-neutral-100 text-lg font-semibold whitespace-nowrap">
                       {name}
                     </span>
                   </Card>

@@ -85,7 +85,7 @@ export function HowToUseSection() {
                 </p>
             </motion.div>
 
-            <div className="grid gap-6 lg:grid-cols-2">
+            <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
                 <Block title="1. Run the pipeline">
                     <ol className="space-y-3">
                         {steps.map((s) => (

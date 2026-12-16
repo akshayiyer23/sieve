@@ -25,7 +25,7 @@ const plans = [
     {
         name: 'The first real run',
         description: 'HVAC shops in 12 towns in New Jersey and New York City.',
-        price: '$0.446',
+        price: '$0.45',
         priceNote: 'Claude + Apify per kept company, plus 10 Apollo credits in all',
         features: [
             '310 sourced (Google Maps places)',

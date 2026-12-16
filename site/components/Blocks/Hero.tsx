@@ -3,13 +3,20 @@
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { ShimmerButton } from "@/components/ui/shimmer-button"
-import { PlayCircle } from "lucide-react"
+import { FunnelVisual } from "@/components/Blocks/FunnelVisual"
 import { motion, type Variants } from "motion/react"
 
 const GITHUB_URL = "https://github.com/akshayiyer23/sieve"
 const RESULTS_URL = "https://github.com/akshayiyer23/sieve/blob/main/docs/results.md"
 // Set to the Loom embed URL (https://www.loom.com/embed/...) to replace the placeholder.
 const LOOM_EMBED_URL = ""
+const STATS = [
+    "310 companies sourced",
+    "20 kept",
+    "10 Apollo credits",
+    "$0.45 per kept lead",
+    "0 of 13 bad leads kept",
+]
 
 // Animation variants for staggered children
 const containerVariants: Variants = {
@@ -73,7 +80,7 @@ const Hero = () => {
             {/* Hero Text */}
             <div className="text-center mt-8">
                 <motion.h1
-                    className="text-4xl font-bold tracking-tight text-gray-900 dark:text-white sm:text-6xl"
+                    className="text-4xl font-bold tracking-tight text-balance text-gray-900 dark:text-white sm:text-6xl"
                     variants={fadeUpVariants}
                 >
                     Qualify every lead before you pay to enrich it.
@@ -88,7 +95,7 @@ const Hero = () => {
 
             {/* Hero Actions */}
             <motion.div
-                className="my-6 mb-12 flex flex-col items-center justify-center gap-4 sm:flex-row"
+                className="my-6 mb-5 flex flex-col items-center justify-center gap-4 sm:flex-row"
                 variants={fadeUpVariants}
             >
                 <a href={GITHUB_URL}>
@@ -104,7 +111,20 @@ const Hero = () => {
                 </Button>
             </motion.div>
 
-            {/* Demo video: a Loom embed goes here once LOOM_EMBED_URL is set */}
+            {/* Stat row: first-run numbers from docs/results.md */}
+            <motion.ul
+                className="mb-12 flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-sm text-muted-foreground sm:gap-x-3"
+                variants={fadeUpVariants}
+            >
+                {STATS.map((stat, i) => (
+                    <li key={stat} className="flex items-center gap-3">
+                        {i > 0 && <span aria-hidden="true" className="hidden sm:inline">·</span>}
+                        <span>{stat}</span>
+                    </li>
+                ))}
+            </motion.ul>
+
+            {/* The first run's funnel; the Loom demo replaces it once LOOM_EMBED_URL is set */}
             <motion.div
                 className="relative"
                 variants={scaleInVariants}
@@ -119,10 +139,7 @@ const Hero = () => {
                         />
                     </div>
                 ) : (
-                    <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-md border bg-muted/40 shadow-lg">
-                        <PlayCircle className="size-12 text-muted-foreground" strokeWidth={1.5} />
-                        <p className="text-sm text-muted-foreground">Demo video coming soon</p>
-                    </div>
+                    <FunnelVisual />
                 )}
             </motion.div>
 

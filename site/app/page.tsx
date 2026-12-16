@@ -2,6 +2,7 @@ import { FaqSection } from "@/components/Blocks/FaqSection";
 import { FeaturesSection } from "@/components/Blocks/FeatureSection";
 import Hero from "@/components/Blocks/Hero";
 import { HowToUseSection } from "@/components/Blocks/HowToUseSection";
+import { LeadCloseUp } from "@/components/Blocks/LeadCloseUp";
 import { LogoCarousel } from "@/components/Blocks/LogoCarousel";
 import { PricingSection } from "@/components/Blocks/PricingSection";
 import { TestimonialSection } from "@/components/Blocks/TestimonialSection";
@@ -14,6 +15,7 @@ export default function Home() {
         <LogoCarousel />
         <FeaturesSection />
         <TestimonialSection />
+        <LeadCloseUp />
         <PricingSection />
         <HowToUseSection />
         <FaqSection />
