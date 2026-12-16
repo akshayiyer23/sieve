@@ -24,13 +24,17 @@ const plans = [
     },
     {
         name: 'The first real run',
-        description: 'HVAC shops in 12 towns in New Jersey and New York City. Measured, not estimated.',
+        description: 'HVAC shops in 12 towns in New Jersey and New York City.',
         price: '$0.446',
         priceNote: 'Claude + Apify per kept company, plus 10 Apollo credits in all',
         features: [
-            '310 sourced, 304 after dedup',
+            '310 sourced (Google Maps places)',
+            '304 after dedup',
+            '190 had a website',
+            '176 sites read',
+            '110 passed the filter',
             '110 scored',
-            '20 kept and enriched',
+            '20 kept (score 60+) and enriched',
             '10 Apollo credits used',
             '$8.91 in all, debugging re-runs included',
         ],
@@ -59,7 +63,7 @@ const plans = [
 
 export function PricingSection() {
     return (
-        <section id="pricing" className="py-24 sm:py-32 border bg-muted/40 rounded-xl">
+        <section id="cost" className="py-24 sm:py-32 border bg-muted/40 rounded-xl">
             <div className="container mx-auto px-4 sm:px-6 lg:px-8">
                 {/* Section Header */}
                 <div className="mx-auto max-w-2xl text-center mb-12">
@@ -68,7 +72,7 @@ export function PricingSection() {
                         What a run costs
                     </h2>
                     <p className="text-lg text-muted-foreground mb-8">
-                        sieve is free. A run costs what Claude, Apify and Apollo charge, and every number below comes from a real run.
+                        sieve is free. A run costs what Claude, Apify and Apollo charge. Run costs are measured; the repeat estimate is labeled.
                     </p>
                 </div>
 

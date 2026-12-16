@@ -8,8 +8,8 @@ import React from 'react'
 
 const menuItems = [
     { name: 'Features', href: '#features' },
-    { name: 'Evidence', href: '#testimonials' },
-    { name: 'Cost', href: '#pricing' },
+    { name: 'Evidence', href: '#evidence' },
+    { name: 'Cost', href: '#cost' },
     { name: 'How to use', href: '#how-to-use' },
     { name: 'FAQ', href: '#faq' },
 ]

@@ -99,6 +99,9 @@ export function HowToUseSection() {
                     </ol>
                 </Block>
                 <div className="grid gap-6 min-w-0">
+                    <p className="text-sm text-muted-foreground">
+                        Example config (dental practices). The HVAC run used a private config.
+                    </p>
                     <Block title="2. campaigns/<name>.yaml: the ICP and the points">
                         <pre className="whitespace-pre-wrap break-words rounded-md bg-background p-4 font-mono text-xs sm:text-sm border">{campaignYaml}</pre>
                     </Block>
