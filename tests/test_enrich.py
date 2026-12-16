@@ -1,10 +1,13 @@
 """Stages 6-8 on fake companies: the cut, Apollo enrichment through a fake API (hard rule 1:
 never enrich a company that wasn't kept), the cache, the credit cap, first lines and their
-tone checks, leads.csv and report.md. No network."""
+tone checks, leads.csv and report.md. Also the stage 7 fallbacks: public emails and owner
+names from stored pages (quote + URL checked by code), and the open Apollo search with its
+title rule and credit cap. No network."""
 
 import asyncio
 import csv
 import json
+from collections import Counter
 
 import httpx
 import pytest
@@ -20,21 +23,27 @@ from sieve.enrich import (
     credits_charged,
     enrich_company,
     enrich_pending,
+    fallback_pending,
+    fallback_pending_run,
+    fallback_pick,
     pending,
     pick_person,
 )
 from sieve.export import LEAD_COLUMNS, kept_leads, write_leads
 from sieve.llm import Budget, Completion
 from sieve.personalize import (
+    OPENINGS,
     STRUCTURES,
     FirstLine,
     Signal,
     check_detail,
     check_line,
+    over_first_word_cap,
     strongest_signal,
     write_first_lines,
 )
 from sieve.report import build_report
+from sieve.site_contacts import find_emails, find_names, look_up, look_up_pending
 
 TITLES = ["owner", "president", "founder", "ceo", "general manager"]
 MAPS = "https://www.google.com/maps/place/?q=place_id:FAKE"
@@ -89,8 +98,12 @@ class FakeApollo:
         path, params = request.url.path, request.url.params
         if path.endswith("/mixed_people/api_search"):
             domain = params.get("q_organization_domains_list[]")
-            if domain == "mid.example":
+            if domain == "mid.example" and "person_titles[]" in params:
                 return httpx.Response(200, json={"people": [], "total_entries": 0})
+            if domain == "mid.example":                         # open search: no title filter
+                return httpx.Response(200, json={"total_entries": 2, "people": [
+                    {"id": "p-tech", "first_name": "Max", "title": "HVAC Technician", "has_email": True},
+                    {"id": "p-mid-mgr", "first_name": "Ana", "title": "Office Manager", "has_email": True}]})
             return httpx.Response(200, json={"total_entries": 2, "people": [
                 {"id": "p-mgr", "first_name": "Sam", "last_name_obfuscated": "Ex***e", "title": "Office Manager", "has_email": True},
                 {"id": "p-own", "first_name": "Jane", "last_name_obfuscated": "Ex***e", "title": "Owner", "has_email": True},
@@ -281,6 +294,26 @@ def test_review_lines_get_different_structures_details_and_openers(con):
     assert lines[1].startswith("Quick question")
 
 
+def test_first_word_cap_keeps_the_first_three_by_rank():
+    lines = [("a", "Saw one."), ("b", "Quick two."), ("c", "Saw three."), ("d", "saw four."), ("e", "Saw five."),
+             ("f", "Saw six.")]
+    assert over_first_word_cap(lines, 3) == ["e", "f"]
+
+
+AFTER_HOURS = Signal("after_hours_gap", "after_hours_gap", "Mon-Fri 8am-4:30pm", "https://a.example/", "page")
+
+
+def test_rewritten_line_cannot_start_with_a_crowded_word(con):
+    run_id = db.start_run(con, "export", "example", True, 0.0)
+    fake = FakeWriter(["Saw your office closes at 4:30. Who catches the calls after that?",
+                       "Your office closes at 4:30. Who catches the calls after that?"])
+    done, errors = asyncio.run(write_first_lines(con, run_id, [("a.example", "Fake A", "Exampleton", AFTER_HOURS, "")],
+                                                 "claude-haiku-5-5", fake, Budget(1.0), first_words=Counter(saw=3)))
+    assert (done, errors) == (1, [])
+    assert OPENINGS[0] in fake.prompts[0] and "'saw' (already 3 lines)" in fake.prompts[0]
+    assert "3 lines already start with 'saw'" in fake.prompts[1]
+
+
 def test_leads_csv_and_report(con, tmp_path):
     cut(con, campaign(target=2))
     run(con, FakeApollo())
@@ -295,7 +328,123 @@ def test_leads_csv_and_report(con, tmp_path):
     assert (top["company"], top["contact_name"], top["email"], top["email_status"], top["first_line"]) == \
         ("Fake top.example", "Jane Example", "jane@top.example", "verified", "Fake first line.")
     assert top["strongest_quote"] == "Nobody ever answers the phone there." and top["quote_url"] == MAPS
-    assert rows[1]["email"] == "" and rows[1]["email_status"] == "no contact found"
+    assert rows[1]["email"] == "" and rows[1]["email_status"] == "phone only"
     report = build_report(con, campaign())
     assert "| Kept (stage 6) | 2 |" in report and "| Verified email | 1 |" in report
     assert "Scored but never enriched: 2" in report and "| Apollo credits | 1 |" in report
+
+
+# --- stage 7 fallbacks ------------------------------------------------------------------------
+
+PAGES = [
+    ("https://top.example/", "Call us today. Emailjane@top.example or jane@top.example for service. "
+                              "info@top.example logo@2x.png noreply@sentry.io"),
+    ("https://top.example/about/", "Family owned since 2004. Owner Jane Example started the company after "
+                                   "years as a technician. In 1952 our founder Old Example opened the shop."),
+]
+
+
+def test_emails_are_found_deduped_and_ranked():
+    found = find_emails(PAGES, "top.example")
+    assert [f.value for f in found] == ["jane@top.example", "info@top.example"]
+    assert found[0].quote == "jane@top.example" and found[0].url == "https://top.example/"
+
+
+def test_free_mail_ranks_after_company_domain():
+    pages = [("https://x.example/", "Write to fakeshop@gmail.com or office@x.example")]
+    assert [f.value for f in find_emails(pages, "x.example")] == ["office@x.example", "fakeshop@gmail.com"]
+
+
+@pytest.mark.parametrize("text,name", [
+    ("Owner Jane Example started the company.", "Jane Example"),
+    ("Meet Sam Sample, our founder, on every job.", "Sam Sample"),
+    ("We are owned and operated by Lee Fake.", "Lee Fake"),
+    ("In 1952 our founder Old Example opened the shop.", None),          # history, not a contact
+    ("Fake Top, owner of the best ducts.", None),                        # the company's own name
+    ("The owner will call you back.", None),                             # no name
+    ("A ceremony where bank president Jim Fake thanked us.", None),     # another organization's president
+    ("Our president Kim Fake answers every email.", "Kim Fake"),
+])
+def test_owner_names(text, name):
+    found = find_names([("https://top.example/about/", text)], "Fake Top")
+    assert [f.value for f in found] == ([name] if name else [])
+    if name:
+        assert name in found[0].quote
+
+
+def test_look_up_stores_checked_quotes_for_kept_companies_only(con):
+    cut(con, campaign(target=2))
+    for url, text in PAGES:
+        con.execute("INSERT INTO pages VALUES ('top.example', ?, 'home', 200, NULL, ?, NULL, ?)", [url, text, db.now()])
+    with pytest.raises(NotKept):
+        look_up(con, "low.example", "Fake low", "low.example")
+    counts = look_up_pending(con)
+    assert counts == {"looked_up": 2, "with_email": 1, "with_name": 1}
+    rows = con.execute("SELECT kind, value, quote, url FROM site_contacts ORDER BY kind, rank").fetchall()
+    assert rows[0] == ("email", "jane@top.example", "jane@top.example", "https://top.example/")
+    assert rows[-1][:2] == ("name", "Jane Example") and rows[-1][3] == "https://top.example/about/"
+    assert look_up_pending(con)["looked_up"] == 0                         # re-runs are free and skip
+
+
+def test_fallback_pick_only_matches_listed_titles():
+    people = [{"id": "1", "title": "HVAC Technician"}, {"id": "2", "title": "Office Manager"},
+              {"id": "3", "title": "Dispatcher"}]
+    assert fallback_pick(people, ["owner", "office manager"])["id"] == "2"
+    assert fallback_pick(people[:1] + people[2:], ["owner", "gm", "ops"]) is None
+    assert fallback_pick([{"id": "4", "title": "Programs Director"}], ["gm", "ops"]) is None   # whole words
+
+
+def run_fallback(con, fake, max_credits=8):
+    c = campaign()
+    c = c.model_copy(update={"enrich": c.enrich.model_copy(update={"fallback_max_credits": max_credits})})
+    run_id = db.start_run(con, "enrich_fallback", "example", True, 0.0)
+    return asyncio.run(fallback_pending_run(con, run_id, fake.client(), c, 60))
+
+
+def test_open_search_matches_an_office_manager_once(con):
+    cut(con, campaign(target=2))
+    fake = FakeApollo()
+    run_id = db.start_run(con, "enrich", "example", True, 0.0)
+    asyncio.run(enrich_pending(con, run_id, fake.client(), campaign(), 60))
+    assert [c for c, _ in fallback_pending(con)] == ["mid.example"]
+    counts, errors = run_fallback(con, fake)
+    assert errors == [] and (counts["searched"], counts["matched"], counts["credits"]) == (1, 1, 1)
+    open_search = [r for r in fake.requests if r.url.path.endswith("api_search")][-1]
+    assert "person_titles[]" not in open_search.url.params
+    assert fake.requests[-1].url.params["id"] == "p-mid-mgr"              # not the technician
+    status, fallback = con.execute("SELECT status, fallback FROM contacts WHERE company_id = 'mid.example'").fetchone()
+    assert (status, fallback) == ("verified", "no_titles")
+    assert run_fallback(con, fake)[0]["searched"] == 0                    # done once
+
+
+def test_open_search_respects_its_credit_cap(con):
+    cut(con, campaign(target=2))
+    fake = FakeApollo()
+    run_id = db.start_run(con, "enrich", "example", True, 0.0)
+    asyncio.run(enrich_pending(con, run_id, fake.client(), campaign(), 60))
+    before = len(fake.requests)
+    counts, errors = run_fallback(con, fake, max_credits=0)
+    assert counts["matched"] == 0 and "fallback cap" in errors[0]
+    assert not any(r.url.path.endswith("/people/match") for r in fake.requests[before:])
+
+
+def test_leads_have_phone_source_and_website_email(con, tmp_path):
+    cut(con, campaign(target=2))
+    con.execute("UPDATE companies SET phone = '7325550100' WHERE company_id = 'mid.example'")
+    con.execute("INSERT INTO pages VALUES ('mid.example', 'https://mid.example/', 'home', 200, NULL, "
+                "'Email office@mid.example any time.', NULL, ?)", [db.now()])
+    fake = FakeApollo()
+    run_id = db.start_run(con, "enrich", "example", True, 0.0)
+    asyncio.run(enrich_pending(con, run_id, fake.client(), campaign(), 60))
+    look_up_pending(con)
+    path = tmp_path / "leads.csv"
+    write_leads(kept_leads(con, campaign()), path)
+    top, mid = list(csv.DictReader(path.open()))
+    assert (top["email_status"], top["contact_source"]) == ("verified", "apollo")
+    assert (mid["phone"], mid["email"], mid["email_status"], mid["contact_source"]) == \
+        ("+17325550100", "office@mid.example", "website (not verified)", "website")
+    assert (mid["contact_quote"], mid["contact_quote_url"]) == ("office@mid.example", "https://mid.example/")
+    report = build_report(con, campaign())
+    assert "| Verified email | 1 |" in report and "| Website email (not verified) | 1 |" in report
+    assert "| Phone only | 0 |" in report
+    assert "Cost of this build" in report and "Estimated cost to repeat this run" in report

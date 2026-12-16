@@ -106,6 +106,8 @@ enrich:
   provider: apollo
   titles: [owner, practice owner, dentist owner, practice manager, office manager]
   per_company: 1
+  fallback_titles: [owner, president, founder, ceo, general manager, gm, office manager, operations, ops]
+  fallback_max_credits: 8
 
 output:
   dir: out/example

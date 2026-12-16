@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections import Counter
 from pathlib import Path
 
 import httpx
@@ -20,7 +21,7 @@ from rich.table import Table
 
 from sieve import classify as stage5
 from sieve import cut as stage6
-from sieve import db
+from sieve import db, site_contacts
 from sieve import enrich as stage7
 from sieve import export as stage8
 from sieve import filter as stage4
@@ -31,9 +32,12 @@ from sieve.llm import SUMMARY_MAX_TOKENS, AnthropicParser, AnthropicSummarizer, 
 from sieve.personalize import (
     FIRST_LINE_MAX_TOKENS,
     FIRST_LINE_SYSTEM,
+    MAX_SAME_FIRST_WORD,
     FirstLine,
     first_line_prompt,
+    first_word,
     opener,
+    over_first_word_cap,
     write_first_lines,
 )
 from sieve.report import build_report
@@ -546,13 +550,67 @@ async def _enrich(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool
         console.print(f"[red]{err}[/red]")
 
 
+async def _fallback(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool) -> None:
+    """Free website lookup first, then an open Apollo search for companies still without a person."""
+    site = site_contacts.look_up_pending(con)
+    console.print(f"Website lookup (free): {site['looked_up']} companies read again from stored pages; "
+                  f"{site['with_email']} with a public email, {site['with_name']} with an owner or founder name.")
+    todo = stage7.fallback_pending(con)
+    max_credits = campaign.enrich.fallback_max_credits
+    spent = stage7.fallback_credits(con)
+    table = Table(title="Planned Apollo calls (open search)")
+    table.add_column("Step")
+    table.add_column("Calls")
+    table.add_column("Credits (upper bound)", justify="right")
+    table.add_row("People search (by domain only)", f"{len(todo)}", "0")
+    upper = min(len(todo), max(0, int(max_credits - spent)))
+    table.add_row(f"People match (title has: {', '.join(campaign.enrich.fallback_titles)})", f"up to {upper}",
+                  f"{upper}")
+    console.print(table)
+    console.print(f"[bold]At most {upper} credits[/bold]; fallback cap {max_credits}, {spent:g} already spent.")
+    if dry_run or not todo:
+        console.print("Dry run: Apollo was not called." if dry_run else "Nothing left for the open search.")
+        return
+    key = os.environ.get("APOLLO_API_KEY") or None
+    if not key:
+        console.print("[red]APOLLO_API_KEY is not set in .env.[/red]")
+        raise typer.Exit(code=2)
+    if not yes and not typer.confirm(f"Search {len(todo)} domains, at most {upper} credits?"):
+        console.print("Stopped. Apollo was not called.")
+        raise typer.Exit(code=1)
+    run_id = db.start_run(con, "enrich_fallback", campaign.name, pilot, 0.0)
+    try:
+        async with httpx.AsyncClient() as http:
+            counts, errors = await stage7.fallback_pending_run(con, run_id, stage7.ApolloClient(http, key), campaign,
+                                                               campaign.limits.max_apollo_credits_per_run)
+        db.finish_run(con, run_id, "partial" if errors else "success", counts, 0.0, "\n".join(errors) or None)
+    except BaseException as e:
+        db.finish_run(con, run_id, "failed", {}, 0.0, repr(e))
+        raise
+    result = Table(title="Open search")
+    result.add_column("Step")
+    result.add_column("Count", justify="right")
+    for k, v in counts.items():
+        result.add_row(k.replace("_", " "), f"{v:g}" if isinstance(v, float) else str(v))
+    console.print(result)
+    for err in errors:
+        console.print(f"[red]{err}[/red]")
+
+
 @app.command()
-def enrich(campaign: str = CAMPAIGN, pilot: bool = PILOT, dry_run: bool = DRY_RUN, yes: bool = YES) -> None:
+def enrich(
+    campaign: str = CAMPAIGN,
+    pilot: bool = PILOT,
+    dry_run: bool = DRY_RUN,
+    yes: bool = YES,
+    fallback: bool = typer.Option(False, "--fallback", help="Website lookup (free), then an open Apollo search "
+                                                            "for kept companies the title search missed."),
+) -> None:
     """Stage 7: find one contact and an email, for kept companies only."""
     cfg = _load(campaign, pilot)
     con = db.connect(db.db_path(cfg.name, pilot))
     try:
-        asyncio.run(_enrich(cfg, con, pilot, dry_run, yes))
+        asyncio.run((_fallback if fallback else _enrich)(cfg, con, pilot, dry_run, yes))
     finally:
         con.close()
 
@@ -563,17 +621,23 @@ async def _export(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool
         console.print("[red]Nothing kept yet. Run `sieve cut` first.[/red]")
         raise typer.Exit(code=1)
     redo = {ld.company_id for ld in leads if rewrite and ld.signal and ld.signal.name == rewrite}
+    crowded = set(over_first_word_cap([(ld.company_id, ld.first_line) for ld in leads
+                                       if ld.first_line and ld.company_id not in redo]))
+    redo |= crowded
     done = {r[0] for r in con.execute("SELECT company_id FROM first_lines WHERE line <> ''").fetchall()} - redo
     todo = [(ld.company_id, ld.name, ld.city, ld.signal, ld.summary or "")
             for ld in leads if ld.signal and ld.company_id not in done]
     openers = {opener(ld.first_line) for ld in leads if ld.first_line and ld.company_id in done}
+    first_words = Counter(first_word(ld.first_line) for ld in leads if ld.first_line and ld.company_id in done)
     model = campaign.models.personalize
     cap = _claude_left(con, campaign)
     est = sum(3 * worst_case(model, len(FIRST_LINE_SYSTEM) + len(first_line_prompt(n, c, sig, details=d)) + 400,
                              FIRST_LINE_MAX_TOKENS)
               for _, n, c, sig, d in todo)
     console.print(f"First lines: {len(todo)} x {model} (up to 3 tries each), at most ${est:.4f}; "
-                  f"{len(done)} already written" + (f", {len(redo)} {rewrite} lines rewritten." if rewrite else "."))
+                  f"{len(done)} already written" + (f", {len(redo)} rewritten" if redo else "") +
+                  (f" ({len(crowded)} past the cap of {MAX_SAME_FIRST_WORD} lines per first word)" if crowded else "")
+                  + ".")
     if dry_run:
         console.print("Dry run: nothing was called.")
         return
@@ -586,7 +650,8 @@ async def _export(campaign: Campaign, con, pilot: bool, dry_run: bool, yes: bool
         budget = Budget(cap)
         writer = AnthropicParser(model, key, FirstLine, FIRST_LINE_MAX_TOKENS, thinking={"type": "disabled"})
         try:
-            written, errors = await write_first_lines(con, run_id, todo, model, writer, budget, openers=openers)
+            written, errors = await write_first_lines(con, run_id, todo, model, writer, budget, openers=openers,
+                                                       first_words=first_words)
             db.finish_run(con, run_id, "partial" if errors else "success", {"first_lines": written},
                           budget.spent_usd, "\n".join(errors) or None)
         finally:

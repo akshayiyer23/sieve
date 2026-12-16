@@ -177,6 +177,10 @@ class Enrich(_Strict):
     provider: str
     titles: list[str] = Field(min_length=1)
     per_company: int = Field(default=1, gt=0)
+    # Open search (domain only, 0 credits) for companies the title search missed. A person is
+    # matched only if their title contains one of these words; matches are capped separately.
+    fallback_titles: list[str] = Field(default_factory=list)
+    fallback_max_credits: int = Field(default=0, ge=0)
 
 
 class Output(_Strict):

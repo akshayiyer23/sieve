@@ -25,10 +25,11 @@ only._
 | Scored | 110 |
 | Qualified (at or above threshold 60) | 20 |
 | Kept and enriched (Apollo looked) | 20 |
-| Apollo found a person (owner, president, VP, GM) | 9 |
-| Verified email | 6 (30% of kept) |
-| Person found, email unavailable | 3 |
-| No matching person in Apollo | 11 |
+| Verified email (Apollo) | 6 (30% of kept) |
+| Website email, not verified (public address on their own site, quote + URL checked) | 5 |
+| Phone only (Google Maps phone; every row has one) | 9 |
+| Apollo had a person, email "unavailable" | 4 (3 by title search, 1 office manager by open search) |
+| Apollo had nobody at the domain, even with no title filter | 10 |
 | Enrichments avoided | 90 scored companies and 284 sourced companies never sent to Apollo |
 
 ## Cost
@@ -37,9 +38,11 @@ only._
 |---|---|
 | Claude | $5.3101 in all: two full classify passes (rubric changed) $5.2287, summaries $0.0729, first lines $0.0054, filter $0.0031. Classify per company: $0.0265 uncached, $0.0189 with prompt caching |
 | Apify | $3.5529 (estimate was $5.76) |
-| Apollo credits | 9 (20 searches at 0 credits; 9 matches returned data; cap 60) |
-| Cost per qualified company | $0.443 ($8.8630 / 20), Apify + Claude, plus 9 Apollo credits in all |
-| Cost per verified email | $1.477 ($8.8630 / 6), Apify + Claude, plus 9 Apollo credits in all |
+| Apollo credits | 10: 9 from the title search, 1 from the open search (31 searches at 0 credits; cap 60) |
+| Cost per qualified company | $0.443 ($8.8655 / 20), Apify + Claude, plus 10 Apollo credits in all |
+| Cost per verified email | $1.478 ($8.8655 / 6), Apify + Claude, plus 10 Apollo credits in all |
+| **Cost of this build** | $8.8655 + 10 Apollo credits (Claude $5.3126 includes a full re-classification and first-line rewrites) |
+| **Estimated cost to repeat this run** | $6.0530 + 10 Apollo credits (Apify $3.5529, Claude $2.5001; the last run per item only). On the high side: 39 of the final classify calls ran before prompt caching |
 
 ## Quote check
 

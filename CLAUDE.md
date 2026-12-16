@@ -166,6 +166,17 @@ This is the same approach as tripwire: the model classifies text, plain code com
    - Every response is cached. The key is provider + endpoint + sha256 of normalized inputs,
      exact match only.
    - Enforce the credit cap. Log credits spent and enrichments avoided.
+   - **Fallbacks** (`sieve enrich --fallback`), for kept companies only:
+     - Website first, free: public emails and owner / founder names regex-matched in the pages
+       stage 3 already read. Each keeps its word-for-word quote and URL, checked by code like a
+       classify quote. Stored in `site_contacts` with source = website, never "verified".
+       A name next to a year before 1980, or after another organization's word ("bank
+       president"), is skipped.
+     - Then Apollo search by domain alone (0 credits) where the title search found nobody and
+       the site names no owner. Match only titles in `enrich.fallback_titles` (owner, GM,
+       office manager, ops, ...), capped at `enrich.fallback_max_credits`.
+   - `leads.csv` precedence: Apollo verified email, else website email, else phone only. Every
+     row carries the Google Maps phone (E.164) and the contact's source, quote and URL.
 8. **Personalize + output** (`sieve export`, `sieve report`).
    - A cheap model writes one first line per company from its strongest verified signal (max
      20 words, no hype).
@@ -174,6 +185,12 @@ This is the same approach as tripwire: the model classifies text, plain code com
      a service, years in business) that code finds in the town or stage 3 summary and in the
      line. No two such lines may open with the same three words. `--rewrite <signal>` writes
      one signal's lines again.
+   - At most 3 of all lines may start with the same word (`MAX_SAME_FIRST_WORD`). `export`
+     rewrites the lines past the cap (keeping the top-ranked ones), with openings from
+     `OPENINGS`.
+   - The report shows verified email / website email / phone only, credits per step, and two
+     cost lines: the cost of this build (all logged spend) and the estimated cost to repeat
+     the run (per item, only the last run that logged it).
    - Outputs: an Instantly-ready CSV, an optional Google Sheet, and `report.md`. The report
      covers the funnel (including stage 4 decided by rules vs model), enrichments avoided,
      dropped quotes, `needs_review` rows, total cost and cost per qualified company.
@@ -314,6 +331,7 @@ uv run sieve filter --campaign example --pilot --show      # rules, then the mod
 uv run sieve score --campaign example --pilot --show       # classify, quote check, score
 uv run sieve cut --campaign example --pilot                # keep the top target_count at the threshold
 uv run sieve enrich --campaign example --pilot --dry-run   # Apollo plan and credits, calls nothing
+uv run sieve enrich --campaign example --fallback --dry-run   # website lookup (free), then the open-search plan
 uv run sieve export --campaign example --pilot             # first lines, leads.csv, report.md
 uv run sieve export --campaign example --rewrite missed_call_reviews   # redo one signal's lines
 uv run sieve labels --campaign example --pilot             # blind 50-company label sheet

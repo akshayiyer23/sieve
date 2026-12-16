@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 
 import httpx
 
@@ -69,7 +70,7 @@ class ApolloClient:
         if hit is not None:
             return hit, True
         params = [("q_organization_domains_list[]", domain), *[("person_titles[]", t) for t in titles],
-                  ("page", "1"), ("per_page", "10")]
+                  ("page", "1"), ("per_page", "10" if titles else "25")]
         resp = await self._post(SEARCH, params)
         cache.put(con, "apollo", SEARCH, key, resp)
         return resp, False
@@ -150,7 +151,9 @@ async def enrich_company(con, run_id: str, client: ApolloClient, company_id: str
         con.execute("INSERT INTO spend VALUES (?, 'apollo', ?, NULL, ?, ?, ?)",
                     [run_id, f"match|{company_id}", credits,
                      json.dumps({"from_cache": from_cache, "match_confidence": row["match_confidence"]}), db.now()])
-    con.execute("INSERT OR REPLACE INTO contacts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    con.execute("INSERT OR REPLACE INTO contacts (company_id, status, apollo_person_id, first_name, last_name, title, "
+                "email, email_status, match_confidence, credits, run_id, enriched_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 [company_id, row["status"], row["apollo_person_id"], row["first_name"], row["last_name"],
                  row["title"], row["email"], row["email_status"], row["match_confidence"], row["credits"],
                  run_id, db.now()])
@@ -175,6 +178,92 @@ async def enrich_pending(con, run_id: str, client: ApolloClient, campaign: Campa
         counts["enriched"] += 1
         counts[row["status"]] += 1
         counts["credits"] += row["credits"]
+    return counts, errors
+
+
+def fallback_pick(people: list[dict], words: list[str]) -> dict | None:
+    """The person whose title contains the earliest fallback word (whole word), preferring
+    people Apollo says have an email. Nobody else is matched."""
+    def pos(p: dict) -> int:
+        title = (p.get("title") or "").lower()
+        return next((i for i, w in enumerate(words) if re.search(rf"\b{re.escape(w.lower())}\b", title)), -1)
+
+    fits = [p for p in people if (p.get("id") or p.get("person_id")) and pos(p) >= 0]
+    return min(fits, key=lambda p: (0 if p.get("has_email") else 1, pos(p))) if fits else None
+
+
+def fallback_pending(con) -> list[tuple[str, str]]:
+    """(company_id, domain): kept, the title search found nobody, no owner name on the
+    website, and no open search yet."""
+    return con.execute("""
+        SELECT k.company_id, c.domain FROM cut_list k JOIN companies c USING (company_id)
+        JOIN contacts t USING (company_id)
+        WHERE k.kept AND t.status = 'no_person' AND t.fallback IS NULL
+          AND k.company_id NOT IN (SELECT company_id FROM site_contacts WHERE kind = 'name')
+        ORDER BY k.rank
+    """).fetchall()
+
+
+def fallback_credits(con) -> float:
+    return con.execute("SELECT coalesce(sum(credits), 0) FROM spend WHERE provider = 'apollo' "
+                       "AND item LIKE 'match_fallback|%'").fetchone()[0]
+
+
+async def fallback_company(con, run_id: str, client: ApolloClient, company_id: str, domain: str,
+                           words: list[str], max_credits: float, credit_cap: float) -> dict:
+    """Search by domain alone (0 credits); match only a person whose title fits `words`."""
+    require_kept(con, company_id)
+    found, _ = await client.search(con, domain, [])
+    people = found.get("people") or []
+    person = fallback_pick(people, words)
+    result = {"people_seen": len(people), "titles_seen": [p.get("title") for p in people], "status": "no_person",
+              "credits": 0}
+    if person:
+        if fallback_credits(con) + 1 > max_credits or credits_spent(con) + 1 > credit_cap:
+            raise CreditCapReached(f"the next match would pass the fallback cap of {max_credits:g} credits")
+        pid = person.get("id") or person.get("person_id")
+        matched, from_cache = await client.match(con, pid)
+        p = matched.get("person") or {}
+        credits = 0 if from_cache else credits_charged(matched)
+        email, status = p.get("email"), p.get("email_status")
+        result.update(credits=credits, status="verified" if email and status == "verified"
+                      else "unverified_email" if email else "no_email")
+        con.execute("INSERT INTO spend VALUES (?, 'apollo', ?, NULL, ?, ?, ?)",
+                    [run_id, f"match_fallback|{company_id}", credits,
+                     json.dumps({"from_cache": from_cache, "match_confidence": p.get("match_confidence")}), db.now()])
+        con.execute("""UPDATE contacts SET status = ?, apollo_person_id = ?, first_name = ?, last_name = ?, title = ?,
+                       email = ?, email_status = ?, match_confidence = ?, credits = credits + ?, run_id = ?,
+                       enriched_at = ? WHERE company_id = ?""",
+                    [result["status"], pid, p.get("first_name") or person.get("first_name"), p.get("last_name"),
+                     p.get("title") or person.get("title"), email, status, p.get("match_confidence"), credits,
+                     run_id, db.now(), company_id])
+    con.execute("UPDATE contacts SET fallback = 'no_titles' WHERE company_id = ?", [company_id])
+    return result
+
+
+async def fallback_pending_run(con, run_id: str, client: ApolloClient, campaign: Campaign,
+                               credit_cap: float) -> tuple[dict, list[str]]:
+    counts = {"searched": 0, "people_seen": 0, "matched": 0, "verified": 0, "unverified_email": 0, "no_email": 0,
+              "no_fit": 0, "credits": 0.0}
+    errors: list[str] = []
+    words, max_credits = campaign.enrich.fallback_titles, campaign.enrich.fallback_max_credits
+    for company_id, domain in fallback_pending(con):
+        try:
+            r = await fallback_company(con, run_id, client, company_id, domain, words, max_credits, credit_cap)
+        except CreditCapReached as e:
+            errors.append(str(e))
+            break
+        except (ApolloError, httpx.HTTPError) as e:
+            errors.append(f"{company_id}: {e}"[:300])
+            continue
+        counts["searched"] += 1
+        counts["people_seen"] += r["people_seen"]
+        if r["status"] == "no_person":
+            counts["no_fit"] += 1
+        else:
+            counts["matched"] += 1
+            counts[r["status"]] += 1
+        counts["credits"] += r["credits"]
     return counts, errors
 
 

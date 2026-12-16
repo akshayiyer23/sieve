@@ -645,3 +645,56 @@ Stages built:
   - $0.443 per kept company.
   - $1.477 per verified email.
 - The report now shows cost per verified email next to cost per kept company.
+
+## 2026-12-15: contact fallbacks, phones, first-line openings, two cost lines
+
+### 1. Website fallback (free)
+- **What:** for the 14 kept companies without a verified email, regex over the pages stage 3
+  already read: public emails, and owner or founder names next to a title. Each match keeps
+  its quote and URL and is checked with the same code as classify quotes.
+- **Result:** 5 public emails: 1 with a first name, 2 role addresses (info@, appoint@), 2
+  business-named Gmail addresses. No owner names.
+- **What broke:**
+  - A company history page named its founder from 1909. A name in the same sentence as a
+    year before 1980 is now skipped.
+  - The first version checked 200 characters around the name. That also skipped a real owner
+    in the sentence next to an old year (seen in a test), so the check is now sentence-scoped.
+  - Then a bank's president, mentioned on the same page ("bank president <name>"), came
+    through. When the title comes first, the word before it must be "our", "the", "meet"
+    or similar, or punctuation.
+  - Text extraction glued a label to an address ("Emailname@gmail.com"). When one match ends
+    with another, the shorter is kept.
+
+### 2. Apollo open search (domain only)
+- 11 domains searched at 0 credits. Apollo had nobody at all at 10 of them.
+- One domain returned 12 people (technicians, CSR, sales, accounting, office manager). Only
+  the office manager fit `fallback_titles`. The match cost 1 credit and returned the email as
+  "unavailable".
+- **Takeaway:** for small HVAC shops, the misses are missing records, not a title filter that
+  was too narrow.
+
+### 3. Phones and contact source in leads.csv
+- Every row has the Google Maps phone in E.164, plus `contact_source` (apollo, website, or
+  Apollo name + website email) and the website quote and URL when used.
+- Final split of the 20: 6 verified email, 5 website email (not verified), 9 phone only.
+
+### 4. First lines: at most 3 start with the same word
+- 11 of 20 started with "Saw". `export` now rewrites the lines past a cap of 3 per first word,
+  keeping the top-ranked ones, with openings handed out in turn.
+- **What broke:** the two answering-service lines (their evidence is a review) went through
+  the missed-call structures and lost their point. One said customers call "around the clock",
+  which no evidence says. Fix:
+  - The missed-call structures and the company-detail rule now apply only to unanswered-call
+    signals.
+  - The answering-service hint says not to claim when or how often customers call.
+- **Result:** first words are Saw 3, Who 2, Your 2, Some 2, everything else once. Rewrites
+  cost $0.0019.
+
+### 5. Two cost lines
+- **Cost of this build:** $8.8655 + 10 Apollo credits. That is all logged spend, debugging
+  re-runs included.
+- **Estimated cost to repeat this run:** $6.0530 + 10 credits. For each logged item, only the
+  spend from the last run that logged it counts.
+  - It's on the high side: 39 of the final classify calls ran before prompt caching
+    ($0.0265 vs $0.0189), and 2 companies classified once were later rejected by the domain
+    check.

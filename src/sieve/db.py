@@ -223,6 +223,27 @@ CREATE TABLE IF NOT EXISTS contacts (
     enriched_at TIMESTAMP NOT NULL
 );
 
+-- Added with the open-search fallback: 'no_titles' once Apollo was searched by domain alone.
+ALTER TABLE contacts ADD COLUMN IF NOT EXISTS fallback VARCHAR;
+
+-- Stage 7, website fallback (free). Emails and owner names found in pages already read, each
+-- with its word-for-word quote and URL, checked against the page. rank 0 is the best.
+CREATE TABLE IF NOT EXISTS site_contacts (
+    company_id VARCHAR NOT NULL,
+    kind VARCHAR NOT NULL,            -- email | name
+    value VARCHAR NOT NULL,
+    title VARCHAR,                    -- owner, founder, ... for a name
+    quote VARCHAR NOT NULL,
+    url VARCHAR NOT NULL,
+    rank INTEGER NOT NULL,
+    found_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (company_id, kind, value)
+);
+CREATE TABLE IF NOT EXISTS site_lookups (
+    company_id VARCHAR PRIMARY KEY,
+    looked_up_at TIMESTAMP NOT NULL
+);
+
 -- Stage 8. One first line per kept company.
 CREATE TABLE IF NOT EXISTS first_lines (
     company_id VARCHAR PRIMARY KEY,

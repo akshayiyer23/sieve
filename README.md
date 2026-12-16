@@ -27,11 +27,12 @@ contacts you will actually email.</p>
 |---|---|---|
 | Accuracy on a frozen holdout | **TBD** | Hand labels made before looking at any scores |
 | Companies sourced → qualified | 310 → 20 | First campaign: HVAC owners in NJ and NYC |
-| Verified emails | 6 of 20 kept | Apollo had no matching person for 11; 3 had no email |
+| Contacts for the 20 kept | 6 verified, 5 website, 9 phone only | Website emails are public addresses on their own site; every row has the Maps phone |
 | Enrichments avoided | 90 scored, 284 sourced | Companies sieve never sent to Apollo |
 | Quotes dropped by the check | 3 of 209 | "Yes" answers whose quote wasn't in the evidence or wasn't the evidence asked for |
-| Cost per qualified company | $0.443 | Claude + Apify, plus 9 Apollo credits in all |
-| Total cost of the first run | $8.86 + 9 Apollo credits | Claude $5.31 (including one full re-classification), Apify $3.55 |
+| Cost per qualified company | $0.443 | Claude + Apify, plus 10 Apollo credits in all |
+| Total cost of the first run | $8.87 + 10 Apollo credits | Claude $5.31 (including one full re-classification), Apify $3.55 |
+| Estimated cost to repeat it | $6.05 + 10 Apollo credits | Last run per item only, no debugging re-runs |
 
 **How to read these.** TBD. This section will say how many companies were labeled, who labeled
 them, which numbers are optimistic (tuned on the same companies) and which to quote (the
